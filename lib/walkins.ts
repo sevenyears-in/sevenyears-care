@@ -103,23 +103,9 @@ export type CameraCount = {
   /** False when the count is NOT complete (service down / camera off): never show it as a real zero. */
   valid?: boolean;
   statusNote?: string;
-  /** Not checked by HR yet: the number is not shown. */
-  hidden?: boolean;
-  checkedBy?: string;
 };
 
-/** The camera walk-in count as shown on the dashboards: only once HR has checked the day's photos. */
 export async function cameraWalkins(store: string, day: string): Promise<CameraCount | null> {
-  const r = await rawCameraWalkins(store, day);
-  if (!r) return r;
-  const { dayCheck } = await import("@/lib/walkin-check");
-  const check = await dayCheck(store, day).catch(() => null);
-  if (check) return { ...r, checkedBy: check.by };
-  return { ...r, hidden: true, valid: false, statusNote: "Waiting for HR's daily check of the doorway photos." };
-}
-
-/** The count straight from the checked photos (before HR's daily check). */
-export async function rawCameraWalkins(store: string, day: string): Promise<CameraCount | null> {
   const { loadCctv } = await import("@/lib/cctv");
   const { links, watch } = await loadCctv();
   // Local vision engine (no paid AI): used for every store that has an engine camera.

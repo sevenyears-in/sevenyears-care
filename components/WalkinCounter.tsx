@@ -31,7 +31,7 @@ export function WalkinCounter({
   bills,
   camera = null,
 }: {
-  camera?: { walkins: number; people: number; staff?: number; pending?: number; valid?: boolean; statusNote?: string; source?: string; hidden?: boolean; checkedBy?: string } | null;
+  camera?: { walkins: number; people: number; staff?: number; pending?: number; valid?: boolean; statusNote?: string; source?: string } | null;
   store: string;
   stores: string[];
   day: string;
@@ -215,18 +215,12 @@ export function WalkinCounter({
         {camera && (
           <p className="mt-2 text-xs text-black/50">
             📷 Camera count{camera.source === "engine" ? "" : " (trial)"}:{" "}
-            {camera.hidden ? (
-              <b className="text-black/45">waiting for HR check</b>
+            {camera.valid === false ? (
+              <b className="text-amber-700">{camera.walkins > 0 ? `${camera.walkins}+ (incomplete)` : "unavailable"}</b>
             ) : (
-              <>
-                {camera.valid === false ? (
-                  <b className="text-amber-700">{camera.walkins > 0 ? `${camera.walkins}+ (incomplete)` : "unavailable"}</b>
-                ) : (
-                  <b className="text-black">{camera.walkins}</b>
-                )}{" "}
-                walk-ins ({camera.people} customer(s) came in){camera.statusNote ? ` — ${camera.statusNote}` : ""}
-              </>
-            )}
+              <b className="text-black">{camera.walkins}</b>
+            )}{" "}
+            walk-ins ({camera.people} customer(s) came in){camera.statusNote ? ` — ${camera.statusNote}` : ""}
           </p>
         )}
         {pending.length > 0 && (

@@ -6,8 +6,7 @@ import { istNow } from "@/lib/business-day";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { eventPhotos } from "@/lib/cctv";
 import { loadMarks } from "@/lib/camera-ai";
-import { DayCheckButton, RecheckButton, WalkinMark } from "@/components/WalkinMark";
-import { CHECK_ROLES, dayCheck } from "@/lib/walkin-check";
+import { RecheckButton, WalkinMark } from "@/components/WalkinMark";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Walk-in photos" };
@@ -92,7 +91,6 @@ export default async function WalkinPhotosPage({ searchParams }: { searchParams:
   }
   const counted = items.filter((i) => i.kind === "counted" || i.kind === "same");
   const list = show === "all" ? items.filter((i) => i.kind !== "waiting") : items.filter((i) => counted.includes(i) || i.kind === "markedStaff");
-  const checked = await dayCheck(store, day).catch(() => null);
   const urls = await eventPhotos(list.map((i) => i.id)).catch(() => new Map<number, string>());
   const customers = counted.reduce((n, i) => n + i.customers, 0);
   const q = (o: Record<string, string>) => `?${new URLSearchParams({ store, day, ...(show === "all" ? { show } : {}), ...o })}`;
@@ -116,8 +114,6 @@ export default async function WalkinPhotosPage({ searchParams }: { searchParams:
           ← Store dashboard
         </Link>
       </div>
-
-      <DayCheckButton store={store} day={day} checked={checked} canCheck={CHECK_ROLES.includes(staff.role)} />
 
       <div className="flex flex-wrap gap-2">
         {stores.map((s) => (

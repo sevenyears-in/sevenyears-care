@@ -5,7 +5,9 @@
 //   2. leave out mannequins and anything that never moves (same box in many photos of that camera);
 //   3. staff by uniform colour (black top and trousers / maroon Store Manager shirt), or learned from
 //      the manager's "Not a walk-in" / "This is a customer" marks on similar-looking people;
-//   4. a customer who was already counted in the last 45 minutes (looks the same) is not counted again.
+//   4. a customer who was already counted in the last 45 minutes (looks the same) is not counted again;
+//   5. it keeps learning by itself during the day: someone who looks the same in many photos over hours
+//      (staff in their own clothes, housekeeping) is not a walk-in — earlier photos are corrected too.
 // The result goes into cctv_events.ai in the same shape the walk-in count (lib/walkins.ts) reads.
 
 import { mkdir, stat, writeFile } from "node:fs/promises";
@@ -51,6 +53,8 @@ const g = globalThis as unknown as {
   __svBusy?: boolean;
   __svError?: string | null;
   __svLearned?: Map<string, { at: number; items: { vec: number[]; label: "staff" | "customer" }[] }>;
+  /** Per store: looks seen all day today (people who work there), and when they were last worked out. */
+  __svRegulars?: Map<string, { day: string; at: number; vecs: number[][] }>;
 };
 
 export type ServerPerson = {
@@ -174,6 +178,7 @@ export function forgetLearned(store?: string) {
 export async function checkPhoto(row: Row, photo: Uint8Array) {
   const { img, boxes } = await detect(photo);
   const [history, recent, taught] = await Promise.all([recentBoxes(row.store, row.channel, row.event_at), recentCustomers(row.store, row.event_at), learned(row.store)]);
+  const regulars = g.__svRegulars?.get(row.store)?.day === istDay(row.event_at) ? g.__svRegulars.get(row.store)!.vecs : [];
   const persons: ServerPerson[] = [];
   for (const b of boxes) {
     const l = look(img, b);
@@ -188,6 +193,11 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
     // "Unsure" (no colour at night, or a black top with other trousers) is not counted as a customer.
     let role: "staff" | "customer" = l.guess === "customer" ? "customer" : "staff";
     let why = l.why;
+    // Learned by itself today: this look has been in the store all day (someone who works there).
+    if (role === "customer" && regulars.some((v) => similarity(vec, v) >= SAME_LOOK)) {
+      role = "staff";
+      why = `${SEEN_ALL_DAY} (${l.why})`;
+    }
     // Learned from the manager's marks: the most similar marked person decides.
     let best = 0;
     let bestLabel: "staff" | "customer" | null = null;
@@ -207,6 +217,11 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
     if (role === "customer" && !door) why = `${why} — already inside, away from the door (not counted)`;
     persons.push({ box, role, why, already, door, vec, clothes: why, staff: role !== "customer", moving: door ? "in" : "inside", new: door && !already });
   }
+  return summarise(persons);
+}
+
+/** Counts of one photo from its people. */
+function summarise(persons: ServerPerson[]) {
   const fresh = persons.filter((p) => p.role === "customer" && p.door && !p.already);
   // People coming in together (close to each other) are one party.
   const sorted = [...fresh].sort((a, b) => a.box[0] - b.box[0]);
@@ -228,6 +243,79 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
     persons,
     newCustomers: fresh.map((p) => p.why),
   };
+}
+
+const SAME_LOOK = 0.95;
+const SEEN_ALL_DAY = "seen in the store all day — works here, not a walk-in";
+/** The store day (India time) of a moment. */
+function istDay(at: string | number) {
+  return new Date(new Date(at).getTime() + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+/**
+ * Self-learning, every few minutes: looks at everyone in today's photos of the store. A look that keeps
+ * coming back — in many photos, over more than two hours, also standing inside the store — is someone who
+ * works there (staff in their own clothes, housekeeping, a delivery boy), not a customer. Those people are
+ * taken out of today's earlier photos too, and new photos use it straight away.
+ * A look the manager marked "This is a customer" is never taken out.
+ */
+export async function relearnDay(store: string, day = istDay(Date.now())) {
+  const start = new Date(Date.parse(`${day}T00:00:00+05:30`)).toISOString();
+  const end = new Date(Date.parse(`${day}T00:00:00+05:30`) + 86_400_000).toISOString();
+  const { data } = await supabaseAdmin
+    .from("cctv_events")
+    .select("id, event_at, ai")
+    .eq("store", store)
+    .gte("event_at", start)
+    .lt("event_at", end)
+    .not("ai_at", "is", null)
+    .order("event_at")
+    .limit(2000);
+  const rows = ((data ?? []) as { id: number; event_at: string; ai: (ReturnType<typeof summarise> & { engine?: string }) | null }[]).filter((r) => r.ai?.engine === "server" && r.ai.persons);
+  const all: { row: number; t: number; p: ServerPerson }[] = [];
+  rows.forEach((r, row) => {
+    for (const p of r.ai!.persons) if (p.role !== "static" && p.vec?.length) all.push({ row, t: Date.parse(r.event_at), p });
+  });
+  const customerMarks = (await learned(store)).filter((t) => t.label === "customer").map((t) => t.vec);
+  const regulars: number[][] = [];
+  const isRegular = (vec: number[]) => {
+    if (customerMarks.some((v) => similarity(vec, v) >= 0.93)) return false;
+    const rowsSeen = new Set<number>();
+    const hours = new Set<number>();
+    let inside = 0;
+    let first = Infinity;
+    let last = -Infinity;
+    for (const o of all) {
+      if (similarity(vec, o.p.vec) < SAME_LOOK) continue;
+      if (!rowsSeen.has(o.row)) {
+        rowsSeen.add(o.row);
+        if (o.p.door === false) inside++;
+      }
+      hours.add(Math.floor(o.t / 3_600_000));
+      first = Math.min(first, o.t);
+      last = Math.max(last, o.t);
+    }
+    return rowsSeen.size >= 6 && hours.size >= 3 && last - first >= 2 * 3_600_000 && inside >= 2;
+  };
+  const changed = new Set<number>();
+  for (const o of all) {
+    if (o.p.role !== "customer") continue;
+    if (!regulars.some((v) => similarity(o.p.vec, v) >= SAME_LOOK) && !isRegular(o.p.vec)) continue;
+    if (!regulars.some((v) => similarity(o.p.vec, v) >= 0.99)) regulars.push(o.p.vec);
+    o.p.role = "staff";
+    o.p.staff = true;
+    o.p.why = o.p.clothes = `${SEEN_ALL_DAY} (${o.p.why.replace(/ — already inside.*$/, "")})`;
+    o.p.new = false;
+    changed.add(o.row);
+  }
+  g.__svRegulars ??= new Map();
+  if (day === istDay(Date.now())) g.__svRegulars.set(store, { day, at: Date.now(), vecs: regulars });
+  for (const row of changed) {
+    const r = rows[row];
+    const ai = { ...r.ai!, ...summarise(r.ai!.persons) };
+    await supabaseAdmin.from("cctv_events").update({ ai }).eq("id", r.id);
+  }
+  return changed.size;
 }
 
 export async function serverVisionOn() {
@@ -255,8 +343,17 @@ export async function serverVisionTick(): Promise<string> {
       .order("event_at")
       .limit(PER_TICK);
     const rows = (data ?? []) as Row[];
-    if (!rows.length) return "";
+    // Learn from today's photos every 10 minutes (and correct earlier photos).
+    let fixed = 0;
+    for (const store of [...new Set(links.map((l) => l.store))]) {
+      const last = g.__svRegulars?.get(store);
+      if (last && last.day === istDay(Date.now()) && Date.now() - last.at < 10 * 60_000) continue;
+      fixed += await relearnDay(store).catch(() => 0);
+    }
+    const learnedNote = fixed ? `${fixed} earlier photo(s) corrected (seen all day — works there)` : "";
+    if (!rows.length) return learnedNote;
     let done = 0;
+    const earlierDays = new Set<string>();
     for (const r of rows) {
       const link = links.find((l) => l.store === r.store);
       if (!link || (link.channels.length && r.channel !== null && !link.channels.includes(r.channel))) {
@@ -273,12 +370,18 @@ export async function serverVisionTick(): Promise<string> {
         await supabaseAdmin.from("cctv_events").update({ ai_at: new Date().toISOString(), ai }).eq("id", r.id);
         g.__svError = null;
         done++;
+        if (istDay(r.event_at) !== istDay(Date.now())) earlierDays.add(`${r.store}|${istDay(r.event_at)}`);
       } catch (e) {
         g.__svError = e instanceof Error ? e.message : String(e);
         return `free photo check error: ${g.__svError}`;
       }
     }
-    return done ? `${done} doorway photo(s) checked on the server` : "";
+    // Photos of earlier days checked now (e.g. after a re-check): learn from those days too.
+    for (const k of earlierDays) {
+      const [store, day] = k.split("|");
+      fixed += await relearnDay(store, day).catch(() => 0);
+    }
+    return [done ? `${done} doorway photo(s) checked on the server` : "", fixed ? `${fixed} earlier photo(s) corrected (seen all day — works there)` : ""].filter(Boolean).join("; ");
   } finally {
     g.__svBusy = false;
   }
