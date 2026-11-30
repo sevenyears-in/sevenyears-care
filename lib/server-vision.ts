@@ -20,6 +20,27 @@ type Session = import("onnxruntime-node").InferenceSession;
 const MODEL = "yolox_s";
 const MODEL_URL = `https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/${MODEL}.onnx`;
 const RECENT_MIN = 45;
+
+/**
+ * Where the doorway line is on each entrance camera (fractions of the photo: left, right, height).
+ * The recorder sends a photo when someone crosses this line coming IN, so only the person standing at the
+ * line is the one who just walked in; people elsewhere in the photo are already inside.
+ * (Perambra channel 9: the walkway right of the mannequin; Vatakara channel 4: just inside the glass door.)
+ */
+const DOOR_LINES: Record<string, { x1: number; x2: number; y: number }> = {
+  PERAMBRA: { x1: 0.55, x2: 0.73, y: 0.33 },
+  VATAKARA: { x1: 0.35, x2: 0.48, y: 0.31 },
+};
+
+/** Is this person standing at the doorway line (feet just past it, inside the door's width)? */
+function atDoor(store: string, b: Box, width: number, height: number) {
+  const line = DOOR_LINES[store];
+  if (!line) return true; // no line known: everyone counts as before
+  const cx = (b.x1 + b.x2) / 2 / width;
+  const feet = b.y2 / height;
+  const margin = 0.08;
+  return cx >= line.x1 - margin && cx <= line.x2 + margin && feet >= line.y - 0.08 && feet <= line.y + 0.15;
+}
 /** Photos per minute (the server also serves the website). */
 const PER_TICK = 40;
 /** How far back unchecked photos are picked up (the recorder photos are kept 3 days). */
@@ -37,6 +58,8 @@ export type ServerPerson = {
   role: "staff" | "customer" | "static";
   why: string;
   already?: boolean;
+  /** Standing at the doorway line (the one who just came in). */
+  door?: boolean;
   vec: number[];
   // Shape the Walk-in photos page shows ("What the AI saw").
   clothes: string;
@@ -113,7 +136,7 @@ async function recentCustomers(store: string, before: string) {
     .not("ai_at", "is", null)
     .limit(300);
   const out: number[][] = [];
-  for (const r of (data ?? []) as { ai: Row["ai"] }[]) for (const p of r.ai?.persons ?? []) if (p.role === "customer" && !p.already && p.vec) out.push(p.vec);
+  for (const r of (data ?? []) as { ai: Row["ai"] }[]) for (const p of r.ai?.persons ?? []) if (p.role === "customer" && p.door !== false && !p.already && p.vec) out.push(p.vec);
   return out;
 }
 
@@ -162,7 +185,8 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
       persons.push({ box, role: "static", why: "does not move (mannequin / display)", vec, clothes: "does not move (mannequin / display)", staff: true, moving: "still" });
       continue;
     }
-    let role: "staff" | "customer" = l.guess === "staff" ? "staff" : l.guess === "unsure" && l.why.startsWith("no colour") ? "staff" : "customer";
+    // "Unsure" (no colour at night, or a black top with other trousers) is not counted as a customer.
+    let role: "staff" | "customer" = l.guess === "customer" ? "customer" : "staff";
     let why = l.why;
     // Learned from the manager's marks: the most similar marked person decides.
     let best = 0;
@@ -178,10 +202,12 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
       role = bestLabel;
       why = `${bestLabel === "staff" ? "looks like someone you marked Not a walk-in" : "looks like a customer you marked"} (${l.why})`;
     }
-    const already = role === "customer" && recent.some((v) => similarity(vec, v) >= 0.95);
-    persons.push({ box, role, why, already, vec, clothes: why, staff: role !== "customer", moving: "in", new: !already });
+    const door = atDoor(row.store, b, img.width, img.height);
+    const already = role === "customer" && door && recent.some((v) => similarity(vec, v) >= 0.92);
+    if (role === "customer" && !door) why = `${why} — already inside, away from the door (not counted)`;
+    persons.push({ box, role, why, already, door, vec, clothes: why, staff: role !== "customer", moving: door ? "in" : "inside", new: door && !already });
   }
-  const fresh = persons.filter((p) => p.role === "customer" && !p.already);
+  const fresh = persons.filter((p) => p.role === "customer" && p.door && !p.already);
   // People coming in together (close to each other) are one party.
   const sorted = [...fresh].sort((a, b) => a.box[0] - b.box[0]);
   let groups = 0;
