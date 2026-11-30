@@ -355,6 +355,7 @@ export async function markEvent(eventId: number, verdict: MarkVerdict, note: str
   });
   if (error) throw error;
   g.__syAiExamples?.delete(e.store);
+  (await import("@/lib/server-vision")).forgetLearned(e.store);
 }
 
 export async function unmarkEvent(eventId: number) {
@@ -365,6 +366,7 @@ export async function unmarkEvent(eventId: number) {
   const { error } = await supabaseAdmin.from("camera_ai_marks").delete().eq("event_id", eventId);
   if (error) throw error;
   g.__syAiExamples?.delete(m.store);
+  (await import("@/lib/server-vision")).forgetLearned(m.store);
 }
 
 /** How many marks the AI learns from (per store). */

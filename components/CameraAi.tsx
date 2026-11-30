@@ -6,7 +6,7 @@ import { ErrorBox, inputClass } from "@/components/SiteChrome";
 type Settings = { on: boolean; model: string; uniform: string; dailyLimit: number; reportTime: string };
 type Person = { id: string; staff_id: string | null; name: string; store: string; emails: string; active: boolean; photoUrl: string | null };
 type Staff = { id: string; name: string; store: string };
-type Data = { settings: Settings; provider: "anthropic" | "openai" | null; lastError: string | null; checkedToday: number; learned?: Record<string, { staff: number; customer: number }>; ready: boolean; people: Person[]; staff: Staff[] };
+type Data = { settings: Settings; provider: "anthropic" | "openai" | null; free?: boolean; lastError: string | null; checkedToday: number; learned?: Record<string, { staff: number; customer: number }>; ready: boolean; people: Person[]; staff: Staff[] };
 
 const card = "rounded-3xl bg-white p-6 soft-card ring-1 ring-black/5";
 const btn = "rounded-xl bg-[#161616] px-4 py-2 text-sm font-bold text-white disabled:opacity-40";
@@ -98,12 +98,13 @@ function AiSettings({ data, reload }: { data: Data; reload: () => void }) {
         )}
       </div>
       <p className="mt-1 text-sm text-black/60">
-        Every doorway-line photo is checked by AI: staff in uniform and people going out are left out of the walk-ins, a group that came together counts once, and
-        the people to watch below are recognised.
+        {data.free
+          ? "Every doorway photo (someone coming in) is checked free of charge on this website's own server: mannequins and things that never move are left out, staff are recognised by the uniform (black, or the maroon Store Manager shirt) and by your “Not a walk-in” marks, and a customer is counted once."
+          : "Every doorway-line photo is checked by AI: staff in uniform and people going out are left out of the walk-ins, a group that came together counts once, and the people to watch below are recognised."}
       </p>
-      <p className={`mt-3 rounded-2xl px-4 py-3 text-sm font-semibold ${data.provider ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-900"}`}>
-        {data.provider
-          ? `Connected to ${data.provider === "anthropic" ? "Anthropic (Claude)" : "OpenAI"} · ${data.checkedToday} photo(s) checked today${
+      <p className={`mt-3 rounded-2xl px-4 py-3 text-sm font-semibold ${data.provider || data.free ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-900"}`}>
+        {data.provider || data.free
+          ? `${data.free ? "Free check on the website server (no paid AI)" : `Connected to ${data.provider === "anthropic" ? "Anthropic (Claude)" : "OpenAI"}`} · ${data.checkedToday} photo(s) checked today${
                 Object.keys(data.learned ?? {}).length
                   ? ` · learning from your marks: ${Object.entries(data.learned ?? {})
                       .map(([st, n]) => `${st} ${n.staff} staff / ${n.customer} customer`)

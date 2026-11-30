@@ -184,9 +184,12 @@ export async function cameraWalkins(store: string, day: string): Promise<CameraC
     prev = t;
   }
   walkins += burst;
-  // The old photo check needs the paid AI; without it the photos stay unchecked and the count is incomplete.
+  // The photos are checked by the free check on the website server (lib/server-vision.ts) or, if the
+  // hosting allows it, the paid AI. While photos are still waiting the count is not complete.
   const { paidAiAllowed } = await import("@/lib/camera-ai");
-  const valid = paidAiAllowed() && pending === 0;
+  const { serverVisionOn } = await import("@/lib/server-vision");
+  const checker = paidAiAllowed() || (await serverVisionOn().catch(() => false));
+  const valid = checker && pending === 0;
   return {
     walkins,
     people,
@@ -195,6 +198,10 @@ export async function cameraWalkins(store: string, day: string): Promise<CameraC
     lastAt: rows.length ? rows[rows.length - 1].event_at : null,
     source: "nvr",
     valid,
-    statusNote: valid ? undefined : "Counting unavailable: the old photo check used a paid AI service (switched off). Set up the local camera engine for this store.",
+    statusNote: valid
+      ? undefined
+      : checker
+        ? `Still checking ${pending} doorway photo(s); the count is complete in a few minutes.`
+        : "Counting unavailable: the photo check is switched off (Settings → Attendance → AI photo check).",
   };
 }

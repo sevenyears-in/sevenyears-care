@@ -12,6 +12,7 @@ import {
   listWatch,
   loadAiSettings,
   markCounts,
+  paidAiAllowed,
   recentCustomers,
   saveAiSettings,
   saveWatch,
@@ -38,8 +39,9 @@ export async function GET() {
   ]);
   return NextResponse.json({
     settings,
-    provider: aiProvider(),
-    lastError: aiLastError(),
+    provider: paidAiAllowed() ? aiProvider() : null,
+    free: !paidAiAllowed(),
+    lastError: paidAiAllowed() ? aiLastError() : (await import("@/lib/server-vision")).serverVisionError(),
     checkedToday: checked.count ?? 0,
     learned,
     ready: people !== null,

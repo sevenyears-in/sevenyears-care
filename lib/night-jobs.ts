@@ -57,6 +57,9 @@ async function dayTick() {
   // AI photo check of the doorway photos, and the daily e-mail about the people to watch (paid AI: off unless CAMERA_AI_PAID=1).
   const ai = await import("@/lib/camera-ai");
   const aiRes = await ai.cameraAiTick().catch((e) => `camera AI error: ${e instanceof Error ? e.message : e}`);
+  const sv = await import("@/lib/server-vision");
+  const svRes = await sv.serverVisionTick().catch((e) => `free photo check error: ${e instanceof Error ? e.message : e}`);
+  if (svRes) console.log("Camera photos:", svRes);
   if (aiRes) console.log("Camera AI:", aiRes);
   const rep = await ai.watchReportTick().catch((e) => `watch report error: ${e instanceof Error ? e.message : e}`);
   if (rep) console.log("Watch report:", rep);
