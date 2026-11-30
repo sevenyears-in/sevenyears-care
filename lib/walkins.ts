@@ -92,12 +92,40 @@ export async function walkinStores(staff: StaffUser, allStores: string[]) {
  * that came together counts once; crossings within groupSec seconds of each other are one walk-in.
  * Photos not checked yet count as one walk-in each. Null when the camera count is not set up.
  */
-export async function cameraWalkins(
-  store: string,
-  day: string
-): Promise<{ walkins: number; people: number; staff: number; pending: number; lastAt: string | null } | null> {
+export type CameraCount = {
+  walkins: number;
+  people: number;
+  staff: number;
+  pending: number;
+  lastAt: string | null;
+  /** "engine" = local vision engine; "nvr" = the old recorder photos + paid AI check. */
+  source?: "engine" | "nvr";
+  /** False when the count is NOT complete (service down / camera off): never show it as a real zero. */
+  valid?: boolean;
+  statusNote?: string;
+};
+
+export async function cameraWalkins(store: string, day: string): Promise<CameraCount | null> {
   const { loadCctv } = await import("@/lib/cctv");
   const { links, watch } = await loadCctv();
+  // Local vision engine (no paid AI): used for every store that has an engine camera.
+  const vision = await import("@/lib/vision");
+  if ((await vision.visionStores()).has(store)) {
+    const [events, st] = await Promise.all([vision.dayEvents(store, day), vision.storeStatus(store, day)]);
+    const m = vision.metrics(events, watch.groupSec);
+    const valid = !["counting_unavailable", "camera_disconnected", "not_set_up"].includes(st.status);
+    const gaps = st.gaps.length ? ` Not counted: ${st.gaps.map((g) => `${new Date(g.from).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}–${new Date(g.to).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}`).join(", ")}.` : "";
+    return {
+      walkins: m.customerWalkins,
+      people: m.customerPeople,
+      staff: m.staffEntries,
+      pending: m.needsReview,
+      lastAt: events.length ? events[events.length - 1].event_at : null,
+      source: "engine",
+      valid: valid && !st.gaps.length,
+      statusNote: (events.length === 0 && st.status === "ok" ? vision.STATUS_TEXT.no_movement : st.note) + gaps,
+    };
+  }
   const link = links.find((l) => l.store === store);
   if (!link || !link.channels.length || !watch.walkinCode) return null;
   const from = new Date(Date.parse(`${day}T00:00:00+05:30`)).toISOString();
@@ -156,5 +184,17 @@ export async function cameraWalkins(
     prev = t;
   }
   walkins += burst;
-  return { walkins, people, staff, pending, lastAt: rows.length ? rows[rows.length - 1].event_at : null };
+  // The old photo check needs the paid AI; without it the photos stay unchecked and the count is incomplete.
+  const { paidAiAllowed } = await import("@/lib/camera-ai");
+  const valid = paidAiAllowed() && pending === 0;
+  return {
+    walkins,
+    people,
+    staff,
+    pending,
+    lastAt: rows.length ? rows[rows.length - 1].event_at : null,
+    source: "nvr",
+    valid,
+    statusNote: valid ? undefined : "Counting unavailable: the old photo check used a paid AI service (switched off). Set up the local camera engine for this store.",
+  };
 }

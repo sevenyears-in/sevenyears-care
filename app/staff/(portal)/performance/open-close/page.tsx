@@ -121,10 +121,13 @@ export default async function OpenClosePage({ searchParams }: { searchParams: Pr
   const seesEdges = seesCamera || ["hr_head", "hr_executive", "store_manager", "floor_incharge"].includes(staff.role);
   const edges = seesEdges && since ? await loadCamEdges(store, camDays).catch(() => new Map<string, { open: CamEdge; close: CamEdge }>()) : new Map<string, { open: CamEdge; close: CamEdge }>();
   const edgeUrls = await eventPhotos([...edges.values()].flatMap((e) => [e.open.event, e.close.event]).filter((x): x is number => typeof x === "number")).catch(() => new Map<number, string>());
+  const { visionPhotos } = await import("@/lib/vision");
+  const visionUrls = await visionPhotos([...edges.values()].flatMap((e) => [e.open.vision, e.close.vision]).filter((x): x is string => typeof x === "string")).catch(() => new Map<string, string>());
   const edgeOf = (day: string, kind: "open" | "close") => edges.get(day)?.[kind] ?? null;
   const edgePhotoOf = (day: string, kind: "open" | "close") => {
-    const id = edges.get(day)?.[kind]?.event;
-    return typeof id === "number" ? edgeUrls.get(id) ?? null : null;
+    const e = edges.get(day)?.[kind];
+    if (e?.vision) return visionUrls.get(e.vision) ?? null;
+    return typeof e?.event === "number" ? edgeUrls.get(e.event) ?? null : null;
   };
   // SOP warnings go to the store's SM (the SM answers for who opens and closes the store).
   const sm = canWarn ? (report?.stores.find((s) => s.store === store)?.people.find((p) => p.group === "sm") ?? null) : null;

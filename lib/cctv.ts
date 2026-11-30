@@ -221,6 +221,20 @@ function nvrTime(v: unknown): number | null {
   return null;
 }
 
+const clockCache = new Map<string, { at: number; ok: boolean }>();
+/** Has this recorder's clock matched the arrival time recently (so its event times can be trusted)? */
+async function recorderClockOk(linkId: string): Promise<boolean> {
+  const hit = clockCache.get(linkId);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.ok;
+  const { data } = await supabaseAdmin.from("cctv_events").select("nvr_time, received_at").eq("link_id", linkId).not("nvr_time", "is", null).order("received_at", { ascending: false }).limit(40);
+  const ok = ((data ?? []) as { nvr_time: string; received_at: string }[]).some((r) => {
+    const t = nvrTime(r.nvr_time);
+    return t !== null && Math.abs(t - Date.parse(r.received_at)) <= CLOCK_TOLERANCE_MIN * 60_000;
+  });
+  clockCache.set(linkId, { at: Date.now(), ok });
+  return ok;
+}
+
 /** Saves the events of one push from an NVR (and its photo). Returns how many were saved. */
 export async function saveEvents(link: CctvLink, body: unknown, photo: Blob | null): Promise<number> {
   const b = (body && typeof body === "object" ? body : {}) as Obj;
@@ -234,7 +248,11 @@ export async function saveEvents(link: CctvLink, body: unknown, photo: Blob | nu
     if (link.channels.length && channel !== null && !link.channels.includes(channel)) continue;
     const timeRaw = pick(m, ["localtime", "datetime", "eventtime", "time", "timestamp"]);
     const t = nvrTime(timeRaw);
-    const at = t !== null && Math.abs(t - received) <= CLOCK_TOLERANCE_MIN * 60_000 ? t : received;
+    // The time it HAPPENED (recorder clock). A recorder that was offline sends its kept events later:
+    // they keep their own time (a late delivery must never move an event to another day). Arrival time
+    // is used only when the recorder's clock itself is wrong.
+    const late = t !== null && t < received - CLOCK_TOLERANCE_MIN * 60_000 && received - t <= 7 * 86_400_000 && (await recorderClockOk(link.id));
+    const at = t !== null && (Math.abs(t - received) <= CLOCK_TOLERANCE_MIN * 60_000 || late) ? t : received;
     // Only the pictures we use: the doorway line (walk-ins, people to watch) all day; anything else only
     // around opening / closing; vehicles never.
     const codes = subCodes(m);
@@ -252,13 +270,13 @@ export async function saveEvents(link: CctvLink, body: unknown, photo: Blob | nu
       event_at: new Date(at).toISOString(),
       nvr_time: timeRaw === undefined ? null : String(timeRaw).slice(0, 40),
       received_at: new Date(received).toISOString(),
-      raw: m,
+      raw: late ? { ...m, _late_delivery: true } : m,
     });
   }
   if (!rows.length) return 0;
   // The photo belongs to the first event of the push.
   if (photo && photo.size > 1000 && photo.size <= MAX_PHOTO_BYTES) {
-    const day = istNow(new Date(received)).date;
+    const day = istNow(new Date(String(rows[0].event_at))).date;
     const path = `${link.store.replace(/[^A-Z0-9]+/g, "-")}/${day}/${randomUUID()}.jpg`;
     const { error } = await supabaseAdmin.storage.from(CCTV_BUCKET).upload(path, photo, { contentType: "image/jpeg", upsert: false });
     if (!error) rows[0].photo_path = path;

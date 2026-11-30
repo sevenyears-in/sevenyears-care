@@ -1,0 +1,12 @@
+{
+  "care_url": "https://care.sevenyears.in",
+  "engine_key": "PASTE THE ENGINE KEY FROM CARE (Settings -> Cameras -> Engine key)",
+  "model": "models/yolox_s.onnx",
+  "threads": 0,
+  "state_dir": "state",
+  "cameras": {
+    "PERAMBRA-9":       { "stream_url": "rtsp://USER:PASSWORD@PERAMBRA-NVR-ADDRESS:554/live/9/2/avm" },
+    "VATAKARA-4":       { "stream_url": "rtsp://USER:PASSWORD@VATAKARA-NVR-ADDRESS:554/live/4/2/avm" },
+    "PERINTHALMANNA-4": { "stream_url": "rtsp://USER:PASSWORD@PERINTHALMANNA-NVR-ADDRESS:554/live/4/2/avm" }
+  }
+}

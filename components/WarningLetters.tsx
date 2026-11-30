@@ -90,7 +90,7 @@ export function NewLetterForm({
       setNotice(
         r.status === "sent"
           ? `Letter ${r.number} sent to ${person?.name}${r.emailStatus === "sent" ? " (app + e-mail)" : r.emailStatus === "no e-mail address" ? " (app only — no e-mail address)" : ""}.`
-          : `Letter sent for approval. HR / the Director will check it before it goes to ${person?.name}.`
+          : `Letter sent for review. The Super Admin reviews and approves it before anything goes to ${person?.name}.`
       );
       setStaffId("");
       setKind("");
@@ -125,7 +125,7 @@ export function NewLetterForm({
           <p className="mt-1 text-xs text-black/50">
             {direct
               ? "It goes to the staff member at once: in the app, as a phone notification and by e-mail with the PDF letter."
-              : "HR or the Director checks it first; once approved it goes to the staff member in the app and by e-mail."}
+              : "The Super Admin reviews it first (Pending Review). Nothing reaches the staff member until it is approved."}
           </p>
         </div>
         <button type="button" className="text-sm font-semibold text-black/45" onClick={() => setOpen(false)}>
@@ -237,6 +237,7 @@ export function LetterActions({
   canApprove,
   canWithdraw,
   canRevoke = false,
+  canResubmit = false,
   subject: subject0,
   body: body0,
 }: {
@@ -245,11 +246,12 @@ export function LetterActions({
   canApprove: boolean;
   canWithdraw: boolean;
   canRevoke?: boolean;
+  canResubmit?: boolean;
   subject: string;
   body: string;
 }) {
   const router = useRouter();
-  const [mode, setMode] = useState<"" | "ack" | "edit" | "reject" | "withdraw" | "approve" | "revoke">("");
+  const [mode, setMode] = useState<"" | "ack" | "edit" | "reject" | "withdraw" | "approve" | "revoke" | "return" | "resubmit">("");
   const [note, setNote] = useState("");
   const [subject, setSubject] = useState(subject0);
   const [body, setBody] = useState(body0);
@@ -270,7 +272,7 @@ export function LetterActions({
     setBusy(false);
   };
 
-  if (!canAck && !canApprove && !canWithdraw && !canRevoke) return null;
+  if (!canAck && !canApprove && !canWithdraw && !canRevoke && !canResubmit) return null;
 
   return (
     <div className="soft-card space-y-3 rounded-3xl bg-white p-5 ring-1 ring-black/5 sm:p-6">
@@ -296,7 +298,8 @@ export function LetterActions({
 
       {canApprove && (
         <>
-          <h2 className="text-lg font-bold">Waiting for your approval</h2>
+          <h2 className="text-lg font-bold">Waiting for your review and approval</h2>
+          <p className="text-sm text-black/60">Check the evidence first. Camera events and automatic findings are supporting evidence, not proof on their own. Nothing is sent to the employee until you approve.</p>
           {mode === "edit" ? (
             <div className="space-y-2">
               <input className={box} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} />
@@ -316,6 +319,18 @@ export function LetterActions({
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={pinkBtn} disabled={busy || note.trim().length < 3} onClick={() => act({ action: "reject", reason: note })}>
                   {busy ? "Saving…" : "Don't send this letter"}
+                </button>
+                <button type="button" className={plainBtn} disabled={busy} onClick={() => setMode("")}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : mode === "return" ? (
+            <div className="space-y-2">
+              <textarea className={`${box} min-h-[80px]`} placeholder="What needs to be investigated before a decision?" value={note} onChange={(e) => setNote(e.target.value)} />
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={pinkBtn} disabled={busy || note.trim().length < 3} onClick={() => act({ action: "return", reason: note })}>
+                  {busy ? "Saving…" : "Return for investigation"}
                 </button>
                 <button type="button" className={plainBtn} disabled={busy} onClick={() => setMode("")}>
                   Cancel
@@ -342,8 +357,11 @@ export function LetterActions({
               <button type="button" className={plainBtn} onClick={() => setMode("edit")}>
                 Edit, then approve
               </button>
+              <button type="button" className={plainBtn} onClick={() => { setNote(""); setMode("return"); }}>
+                Return for investigation
+              </button>
               <button type="button" className={plainBtn} onClick={() => { setNote(""); setMode("reject"); }}>
-                Don&apos;t approve
+                Reject
               </button>
             </div>
           )}
@@ -374,9 +392,34 @@ export function LetterActions({
         </>
       )}
 
+      {canResubmit && !canApprove && (
+        <>
+          <h2 className="text-lg font-bold">Returned for investigation</h2>
+          {mode === "resubmit" ? (
+            <div className="space-y-2">
+              <input className={box} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} />
+              <textarea className={`${box} min-h-[240px] leading-relaxed`} value={body} onChange={(e) => setBody(e.target.value)} />
+              <textarea className={`${box} min-h-[70px]`} placeholder="What did the investigation find?" value={note} onChange={(e) => setNote(e.target.value)} />
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={pinkBtn} disabled={busy} onClick={() => act({ action: "resubmit", subject, body, note })}>
+                  {busy ? "Sending…" : "Send back for review"}
+                </button>
+                <button type="button" className={plainBtn} disabled={busy} onClick={() => setMode("")}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" className={plainBtn} onClick={() => setMode("resubmit")}>
+              Update and send back for review
+            </button>
+          )}
+        </>
+      )}
+
       {canWithdraw && !canApprove && (
         <>
-          <p className="text-sm text-black/60">This letter is waiting for HR / the Director to approve it.</p>
+          <p className="text-sm text-black/60">This letter is waiting for the Super Admin’s review. The staff member has not received it.</p>
           {mode === "withdraw" ? (
             <div className="flex flex-wrap gap-2">
               <button type="button" className={pinkBtn} disabled={busy} onClick={() => act({ action: "withdraw" })}>

@@ -32,7 +32,12 @@ export type Letter = {
   kind: LetterKind;
   subject: string;
   body: string;
-  status: "pending" | "sent" | "rejected" | "withdrawn" | "revoked";
+  status: "pending" | "under_review" | "returned" | "approved" | "sent" | "rejected" | "withdrawn" | "revoked";
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  returned_note?: string | null;
+  review_started_at?: string | null;
+  evidence?: Record<string, unknown> | null;
   created_by: string | null;
   created_by_name: string | null;
   created_by_role: string | null;
@@ -65,7 +70,38 @@ const SENDS_DIRECTLY: Role[] = ["super_admin", "hr_head", "hr_executive", "direc
 export const canWriteLetters = (r: Role) => SENDS_DIRECTLY.includes(r) || r === "store_manager";
 /** People who approve Store Managers' letters and see all letters (Directors: their stores). */
 export const canApproveLetters = (r: Role) => SENDS_DIRECTLY.includes(r);
-export const sendsDirectly = (r: Role) => SENDS_DIRECTLY.includes(r);
+/**
+ * 30 Nov 2026 — mandatory management review: no warning letter reaches an employee without the Super Admin's
+ * explicit approval. Only a letter the Super Admin writes personally is issued on their own click; every
+ * other letter (automatic, HR, Director, Store Manager) waits as "Pending Review" for the Super Admin.
+ */
+export const sendsDirectly = (r: Role) => r === "super_admin";
+/** Letters still waiting for a decision. */
+export const OPEN_STATUSES = ["pending", "under_review", "returned"] as const;
+export const isOpen = (s: string) => (OPEN_STATUSES as readonly string[]).includes(s);
+export const STATUS_LABEL: Record<string, string> = {
+  pending: "Pending Review",
+  under_review: "Under Review",
+  returned: "Returned for Investigation",
+  approved: "Approved",
+  rejected: "Rejected",
+  sent: "Issued",
+  withdrawn: "Withdrawn",
+  revoked: "Revoked",
+};
+
+/** Audit trail of a letter: every edit, decision and communication. */
+export async function letterAudit(letterId: string, action: string, by: { id?: string | null; name?: string | null } | null, detail?: Record<string, unknown>) {
+  try {
+    await supabaseAdmin.from("warning_letter_audit").insert({ letter_id: letterId, action, by_id: by?.id ?? null, by_name: by?.name ?? null, detail: detail ?? null });
+  } catch (e) {
+    console.error("Letter audit failed:", e);
+  }
+}
+export async function letterHistory(letterId: string) {
+  const { data } = await supabaseAdmin.from("warning_letter_audit").select("action, by_name, at, detail").eq("letter_id", letterId).order("at");
+  return (data ?? []) as { action: string; by_name: string | null; at: string; detail: Record<string, unknown> | null }[];
+}
 
 /** Stores this person writes / approves / sees letters for; null = all. */
 export function letterStores(me: StaffUser): string[] | null {
@@ -368,14 +404,17 @@ export async function sendLetter(id: string, issuer: { name: string; role: strin
       .from("warning_letters")
       .update({ number, status: "sent", sent_at: new Date().toISOString(), issued_by_name: issuer.name, issued_by_role: issuer.role })
       .eq("id", id)
-      .in("status", ["pending"])
+      .eq("status", "approved")
+      .not("approved_at", "is", null) // never issued without a recorded approval
       .select("*")
       .maybeSingle();
     if (error && /duplicate|23505/.test(`${error.code} ${error.message}`)) continue;
     if (error) throw error;
-    if (!data) throw new Error("This letter can no longer be sent.");
+    if (!data) throw new Error("This letter can no longer be sent (it must be approved first).");
+    await letterAudit(id, "issued", { name: issuer.name }, { number });
     await deliver(data as Letter);
-    return data as Letter;
+    const { data: after } = await supabaseAdmin.from("warning_letters").select("*").eq("id", id).maybeSingle();
+    return (after ?? data) as Letter;
   }
   throw new Error("Could not number the letter. Please try again.");
 }
@@ -412,6 +451,7 @@ async function deliver(l: Letter) {
     }
   }
   await supabaseAdmin.from("warning_letters").update({ email_status: status }).eq("id", l.id);
+  await letterAudit(l.id, "communication", null, { app_alert: "sent", phone_notification: "attempted", email: status });
 }
 
 /** Tells the people who approve that a Store Manager's letter is waiting. */
@@ -449,7 +489,7 @@ export async function lettersWaiting(me: StaffUser): Promise<number> {
   let approve = 0;
   if (canApproveLetters(me.role)) {
     const stores = letterStores(me);
-    let q = supabaseAdmin.from("warning_letters").select("id", { count: "exact", head: true }).eq("status", "pending");
+    let q = supabaseAdmin.from("warning_letters").select("id", { count: "exact", head: true }).in("status", ["pending", "under_review"]);
     if (stores) q = q.in("store", stores);
     if (me.role !== "super_admin") q = q.is("needs", null);
     approve = (await q).count ?? 0;
@@ -505,8 +545,8 @@ export async function lettersFor(me: StaffUser) {
   }
   return {
     mine,
-    toApprove: canApproveLetters(me.role) ? others.filter((l) => l.status === "pending" && (!l.needs || canDecide(me, l))) : [],
-    issued: others.filter((l) => !canApproveLetters(me.role) || l.status !== "pending"),
+    toApprove: canApproveLetters(me.role) ? others.filter((l) => isOpen(l.status) && (!l.needs || canDecide(me, l))) : [],
+    issued: others.filter((l) => !canApproveLetters(me.role) || !isOpen(l.status) || (l.needs && !canDecide(me, l))),
   };
 }
 
@@ -536,6 +576,7 @@ export async function createLetter(
       subject,
       body,
       status: "pending",
+      needs: sendsDirectly(me.role) ? null : "super_admin",
       created_by: me.id,
       created_by_name: sig.name,
       created_by_role: sig.title,
@@ -544,7 +585,13 @@ export async function createLetter(
     .single();
   if (error) throw error;
   const letter = data as Letter;
-  if (sendsDirectly(me.role)) return sendLetter(letter.id, { name: sig.name, role: sig.title });
+  await letterAudit(letter.id, "created", { id: me.id, name: me.fullName }, { kind: letter.kind, subject: letter.subject });
+  if (sendsDirectly(me.role)) {
+    // The Super Admin wrote it and pressed Send: that is the explicit approval.
+    await supabaseAdmin.from("warning_letters").update({ status: "approved", approved_by_name: me.fullName, approved_at: new Date().toISOString() }).eq("id", letter.id).eq("status", "pending");
+    await letterAudit(letter.id, "approved", { id: me.id, name: me.fullName }, { note: "written and sent by the Super Admin" });
+    return sendLetter(letter.id, { name: sig.name, role: sig.title });
+  }
   await notifyApprovers(letter);
   return letter;
 }
@@ -562,6 +609,8 @@ export async function createAutoLetter(input: {
   caseId: string | null;
   signerId: string;
   needs?: "super_admin" | null;
+  /** Supporting evidence (photos, timestamps, store, policy) shown to the reviewer. */
+  evidence?: Record<string, unknown> | null;
 }): Promise<Letter> {
   const { data: who } = await supabaseAdmin.from("staff_users").select("id, user_id, full_name, role, store_name, custom_role_id, extra_sections").eq("id", input.staffId).maybeSingle();
   if (!who) throw new Error("Staff member not found.");
@@ -589,18 +638,48 @@ export async function createAutoLetter(input: {
       created_by_role: sig.title,
       auto: true,
       rule: input.rule,
-      needs: input.needs ?? null,
+      // Automatic letters are only DRAFTS: always reviewed and approved by the Super Admin before issue.
+      needs: "super_admin",
       case_id: input.caseId,
+      evidence: input.evidence ?? { rule: input.rule, store: w.store_name, prepared_at: new Date().toISOString() },
     })
     .select("*")
     .single();
   if (error) throw error;
   const letter = data as Letter;
-  if (input.needs) {
-    await notifyApprovers(letter);
-    return letter;
-  }
-  return sendLetter(letter.id, { name: sig.name, role: sig.title });
+  await letterAudit(letter.id, "created", { name: "Automatic rules" }, { rule: input.rule, kind: input.kind, subject: letter.subject });
+  await notifyApprovers(letter);
+  return letter;
+}
+
+/** The Super Admin opened a letter waiting for review. */
+export async function startReview(me: StaffUser, l: Letter) {
+  if (l.status !== "pending" || !canDecide(me, l)) return;
+  const { data } = await supabaseAdmin.from("warning_letters").update({ status: "under_review", review_started_at: new Date().toISOString() }).eq("id", l.id).eq("status", "pending").select("id");
+  if (data?.length) await letterAudit(l.id, "review_started", { id: me.id, name: me.fullName });
+}
+
+/** Return a letter for further investigation (not issued; the writer / HR looks into it again). */
+export async function returnLetter(me: StaffUser, l: Letter, note: string) {
+  if (!canDecide(me, l)) throw new Error("You can't decide on this letter.");
+  if (l.status !== "pending" && l.status !== "under_review") throw new Error("This letter is not waiting for review.");
+  const why = note.trim();
+  if (why.length < 3) throw new Error("Say what needs to be investigated.");
+  await supabaseAdmin.from("warning_letters").update({ status: "returned", returned_note: why.slice(0, 1000), decided_by_name: me.fullName, decided_at: new Date().toISOString() }).eq("id", l.id).in("status", ["pending", "under_review"]);
+  await letterAudit(l.id, "returned", { id: me.id, name: me.fullName }, { note: why.slice(0, 1000) });
+  if (l.created_by && l.created_by !== me.id) await notifyWriter(l, `Letter returned for investigation: ${l.staff_name}`, `${me.fullName}: ${why.slice(0, 200)}`);
+}
+
+/** After investigation, the writer (or the Super Admin) sends the letter back for review, possibly corrected. */
+export async function resubmitLetter(me: StaffUser, l: Letter, edits?: { subject?: string; body?: string; note?: string }) {
+  if (l.status !== "returned") throw new Error("Only a returned letter can be sent back for review.");
+  if (l.created_by !== me.id && me.role !== "super_admin" && !canApproveLetters(me.role)) throw new Error("You can't resubmit this letter.");
+  const patch: Record<string, unknown> = { status: "pending", review_started_at: null };
+  if (edits?.subject?.trim()) patch.subject = edits.subject.trim().slice(0, 200);
+  if (edits?.body?.trim()) patch.body = edits.body.trim().slice(0, 8000);
+  await supabaseAdmin.from("warning_letters").update(patch).eq("id", l.id).eq("status", "returned");
+  await letterAudit(l.id, "resubmitted", { id: me.id, name: me.fullName }, { note: edits?.note?.slice(0, 500) ?? null, edited: Boolean(patch.subject || patch.body) });
+  await notifyApprovers({ ...l, ...(patch as Partial<Letter>) } as Letter);
 }
 
 /** Approve (and send) a Store Manager's letter, possibly after correcting it. */
@@ -612,12 +691,15 @@ export function canDecide(me: StaffUser, l: Letter) {
 
 export async function approveLetter(me: StaffUser, l: Letter, edits?: { subject?: string; body?: string }) {
   if (!canDecide(me, l)) throw new Error(l.needs === "super_admin" ? "Only the Super Admin can send this letter." : "You can't approve this letter.");
-  if (l.status !== "pending") throw new Error("This letter is no longer waiting for approval.");
-  const patch: Record<string, string> = { decided_by_name: me.fullName, decided_at: new Date().toISOString() };
+  if (!isOpen(l.status) && l.status !== "approved") throw new Error("This letter is no longer waiting for approval.");
+  const patch: Record<string, string> = { decided_by_name: me.fullName, decided_at: new Date().toISOString(), status: "approved", approved_by_name: me.fullName, approved_at: new Date().toISOString() };
   if (edits?.subject?.trim()) patch.subject = edits.subject.trim().slice(0, 200);
   if (edits?.body?.trim()) patch.body = edits.body.trim().slice(0, 8000);
   if (/\[[a-z ]*(last working day|date|details)[a-z ]*\]/i.test(patch.body ?? l.body)) throw new Error("Fill in the [ ... ] parts of the letter first (Edit, then approve).");
-  await supabaseAdmin.from("warning_letters").update(patch).eq("id", l.id).eq("status", "pending");
+  if (patch.subject || patch.body) await letterAudit(l.id, "edited", { id: me.id, name: me.fullName }, { before: { subject: l.subject, body: l.body }, after: { subject: patch.subject ?? l.subject, body: patch.body ?? l.body } });
+  const { data: ok } = await supabaseAdmin.from("warning_letters").update(patch).eq("id", l.id).in("status", [...OPEN_STATUSES, "approved"]).select("id");
+  if (!ok?.length) throw new Error("This letter is no longer waiting for approval.");
+  await letterAudit(l.id, "approved", { id: me.id, name: me.fullName });
   // Issued in the name of the Store Manager who wrote it, approved by HR / Director.
   const sent = await sendLetter(l.id, { name: l.created_by_name ?? me.fullName, role: l.created_by_role ?? me.access.roleLabel });
   if (l.created_by && l.created_by !== me.id && !l.auto) {
@@ -629,14 +711,15 @@ export async function approveLetter(me: StaffUser, l: Letter, edits?: { subject?
 
 export async function rejectLetter(me: StaffUser, l: Letter, reason: string) {
   if (!canDecide(me, l)) throw new Error("You can't decide on this letter.");
-  if (l.status !== "pending") throw new Error("This letter is no longer waiting for approval.");
+  if (!isOpen(l.status)) throw new Error("This letter is no longer waiting for approval.");
   const why = reason.trim();
   if (why.length < 3) throw new Error("Say why the letter is not approved.");
   await supabaseAdmin
     .from("warning_letters")
     .update({ status: "rejected", reject_reason: why.slice(0, 1000), decided_by_name: me.fullName, decided_at: new Date().toISOString() })
     .eq("id", l.id)
-    .eq("status", "pending");
+    .in("status", [...OPEN_STATUSES]);
+  await letterAudit(l.id, "rejected", { id: me.id, name: me.fullName }, { reason: why.slice(0, 1000) });
   if (l.created_by && l.created_by !== me.id && !l.auto) {
     await notifyWriter(l, `Warning letter not approved: ${l.staff_name}`, `${me.fullName}: ${why}`);
   }
@@ -646,8 +729,9 @@ export async function rejectLetter(me: StaffUser, l: Letter, reason: string) {
 /** The writer takes back a letter that is still waiting for approval. */
 export async function withdrawLetter(me: StaffUser, l: Letter) {
   if (l.created_by !== me.id && me.role !== "super_admin") throw new Error("Only the person who wrote it can withdraw this letter.");
-  if (l.status !== "pending") throw new Error("Only a letter waiting for approval can be withdrawn.");
-  await supabaseAdmin.from("warning_letters").update({ status: "withdrawn", decided_by_name: me.fullName, decided_at: new Date().toISOString() }).eq("id", l.id).eq("status", "pending");
+  if (!isOpen(l.status)) throw new Error("Only a letter waiting for approval can be withdrawn.");
+  await supabaseAdmin.from("warning_letters").update({ status: "withdrawn", decided_by_name: me.fullName, decided_at: new Date().toISOString() }).eq("id", l.id).in("status", [...OPEN_STATUSES]);
+  await letterAudit(l.id, "withdrawn", { id: me.id, name: me.fullName });
 }
 
 /** The staff member confirms they have read the letter (optionally with their reply). */
@@ -663,6 +747,7 @@ export async function acknowledgeLetter(me: StaffUser, l: Letter, note: string) 
     .select("*")
     .maybeSingle();
   if (data) {
+    await letterAudit(l.id, "acknowledged", { id: me.id, name: me.fullName }, { reply });
     await notifyWriter(
       data as Letter,
       `Warning letter ${l.number} acknowledged`,
@@ -779,6 +864,7 @@ export async function revokeLetter(me: StaffUser, l: Letter, reason: string) {
     .select("*")
     .maybeSingle();
   if (!data) throw new Error("This letter can no longer be revoked.");
+  await letterAudit(l.id, "revoked", { id: me.id, name: me.fullName }, { reason: why.slice(0, 1000) });
   const title = `${docName(l.kind)} ${l.number} revoked`;
   const body = `The ${docName(l.kind).toLowerCase()} "${l.subject}" dated ${formatDate(l.sent_at)} has been withdrawn by the management and is no longer in force.`;
   await supabaseAdmin.from("staff_notifications").insert({ staff_id: l.staff_id, ticket_type: null, ticket_id: l.id, ticket_number: l.number, title, body });

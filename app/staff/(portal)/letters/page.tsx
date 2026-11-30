@@ -85,8 +85,11 @@ export default async function WarningLettersPage({ searchParams }: { searchParam
 }
 
 function state(l: Letter, mine = false) {
-  if (l.status === "pending") return { label: "Waiting for approval", tone: "bg-amber-50 text-amber-800", bar: "bg-amber-400" };
-  if (l.status === "rejected") return { label: "Not approved", tone: "bg-black/5 text-black/50", bar: "bg-black/20" };
+  if (l.status === "pending") return { label: "Pending Review", tone: "bg-amber-50 text-amber-800", bar: "bg-amber-400" };
+  if (l.status === "under_review") return { label: "Under Review", tone: "bg-amber-50 text-amber-800", bar: "bg-amber-400" };
+  if (l.status === "returned") return { label: "Returned for Investigation", tone: "bg-blue-50 text-blue-800", bar: "bg-blue-400" };
+  if (l.status === "approved") return { label: "Approved", tone: "bg-green-50 text-green-800", bar: "bg-green-400" };
+  if (l.status === "rejected") return { label: "Rejected", tone: "bg-black/5 text-black/50", bar: "bg-black/20" };
   if (l.status === "withdrawn") return { label: "Withdrawn", tone: "bg-black/5 text-black/50", bar: "bg-black/20" };
   if (l.status === "revoked") return { label: "Revoked", tone: "bg-black/5 text-black/60", bar: "bg-black/30" };
   if (!l.ack_at && mine) return { label: "Please read & acknowledge", tone: "bg-[#ff5e79]/10 text-[#d63a57]", bar: "bg-[#ff5e79]" };

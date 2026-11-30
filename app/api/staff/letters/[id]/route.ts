@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireStaff } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
-import { acknowledgeLetter, approveLetter, canSeeLetter, getLetter, rejectLetter, revokeLetter, withdrawLetter } from "@/lib/warning-letters";
+import { acknowledgeLetter, approveLetter, canSeeLetter, getLetter, rejectLetter, resubmitLetter, returnLetter, revokeLetter, withdrawLetter } from "@/lib/warning-letters";
 
 // POST { action: "approve", subject?, body? } | { action: "reject", reason } | { action: "withdraw" } | { action: "revoke", reason } | { action: "ack", note? }
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -20,6 +20,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (body.action === "reject") {
       await rejectLetter(auth.staff, letter, String(body.reason ?? ""));
       await logAudit(auth.staff, "warning_letters", "reject", { id }, { reason: body.reason }).catch(() => undefined);
+      return NextResponse.json({ ok: true });
+    }
+    if (body.action === "return") {
+      await returnLetter(auth.staff, letter, String(body.reason ?? ""));
+      await logAudit(auth.staff, "warning_letters", "return", { id }, { reason: body.reason }).catch(() => undefined);
+      return NextResponse.json({ ok: true });
+    }
+    if (body.action === "resubmit") {
+      await resubmitLetter(auth.staff, letter, { subject: String(body.subject ?? ""), body: String(body.body ?? ""), note: String(body.note ?? "") });
       return NextResponse.json({ ok: true });
     }
     if (body.action === "withdraw") {

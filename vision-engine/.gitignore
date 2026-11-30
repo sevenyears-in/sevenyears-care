@@ -1,0 +1,6 @@
+models/*.onnx
+state/
+settings.json
+sy-vision.log
+.venv/
+__pycache__/

@@ -16,7 +16,7 @@ export function WalkinBox({
   photosHref = null,
 }: {
   photosHref?: string | null;
-  camera?: { walkins: number; people: number; staff?: number; pending?: number } | null;
+  camera?: { walkins: number; people: number; staff?: number; pending?: number; valid?: boolean; statusNote?: string; source?: string } | null;
   store: string;
   bills: number;
   count: number | null;
@@ -66,12 +66,20 @@ export function WalkinBox({
       </div>
       {camera && (
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-wide text-black/45">📷 Camera count (trial)</p>
-          <p className="text-2xl font-bold tabular-nums">{camera.walkins}</p>
+          <p className="text-[11px] font-bold uppercase tracking-wide text-black/45">📷 Camera count{camera.source === "engine" ? "" : " (trial)"}</p>
+          {camera.valid === false ? (
+            <p className="text-lg font-bold text-amber-700" title={camera.statusNote}>
+              {camera.walkins > 0 ? `${camera.walkins}+ (incomplete)` : "Unavailable"}
+            </p>
+          ) : (
+            <p className="text-2xl font-bold tabular-nums">{camera.walkins}</p>
+          )}
           <p className="text-xs text-black/50">
             {`${camera.people} customer(s) came in`} · conversion{" "}
-            {camera.walkins > 0 ? `${Math.round((bills / camera.walkins) * 100)}%` : "—"}
+            {camera.walkins > 0 && camera.valid !== false ? `${Math.round((bills / camera.walkins) * 100)}%` : "—"}
+            {camera.pending ? ` · ${camera.pending} to review` : ""}
           </p>
+          {camera.statusNote && <p className={`max-w-xs text-xs ${camera.valid === false ? "text-amber-700" : "text-black/50"}`}>{camera.statusNote}</p>}
           {photosHref && (
             <Link href={photosHref} className="text-xs font-bold text-[#8883d7] hover:underline">
               See the photos →

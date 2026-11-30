@@ -4,7 +4,7 @@ import { after } from "next/server";
 import { getCurrentStaff } from "@/lib/auth";
 import { markAlertsRead } from "@/lib/alerts";
 import { formatDate, formatDateTime } from "@/lib/helpers";
-import { canApproveLetters, canDecide, canSeeLetter, getLetter, LETTER_KINDS, letterStores, markLetterSeen, signatureImageUrlOf } from "@/lib/warning-letters";
+import { canApproveLetters, canDecide, canSeeLetter, getLetter, isOpen, LETTER_KINDS, letterHistory, letterStores, markLetterSeen, signatureImageUrlOf, startReview, STATUS_LABEL } from "@/lib/warning-letters";
 import { letterTitle } from "@/lib/letter-kinds";
 import { LetterActions } from "@/components/WarningLetters";
 import { letterBlocks } from "@/lib/warning-letter-pdf";
@@ -24,6 +24,12 @@ export default async function WarningLetterPage({ params }: { params: Promise<{ 
   const stores = letterStores(staff);
   const approver = canApproveLetters(staff.role) && (stores === null || (!!l.store && stores.includes(l.store.toUpperCase())));
   const draft = l.status !== "sent" && l.status !== "revoked";
+  // The Super Admin opening a letter that waits for review: Pending Review → Under Review.
+  if (l.status === "pending" && canDecide(staff, l) && !mine) {
+    await startReview(staff, l).catch(() => undefined);
+    l.status = "under_review";
+  }
+  const history = approver || l.created_by === staff.id ? await letterHistory(l.id).catch(() => []) : [];
   const sigUrl = await signatureImageUrlOf(l.created_by).catch(() => null);
 
   return (
@@ -42,11 +48,17 @@ export default async function WarningLetterPage({ params }: { params: Promise<{ 
         </a>
       </div>
 
-      {l.status === "pending" && (
+      {(l.status === "pending" || l.status === "under_review") && (
         <p className="rounded-2xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
+          {STATUS_LABEL[l.status]} ·{" "}
           {l.auto
-            ? `Prepared automatically on ${formatDateTime(l.created_at)} — waiting for the ${l.needs === "super_admin" ? "Super Admin" : "HR / Director"} to check it and send it. The staff member has not received it.`
-            : `Written by ${l.created_by_name} (${l.created_by_role}) on ${formatDateTime(l.created_at)} — waiting for HR / Director approval. The staff member has not received it.`}
+            ? `Draft prepared automatically on ${formatDateTime(l.created_at)} — waiting for the Super Admin to review the evidence and decide. The staff member has not received it.`
+            : `Written by ${l.created_by_name} (${l.created_by_role}) on ${formatDateTime(l.created_at)} — waiting for the Super Admin's review. The staff member has not received it.`}
+        </p>
+      )}
+      {l.status === "returned" && (
+        <p className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          <span className="font-semibold">Returned for investigation</span> by {l.decided_by_name} on {formatDateTime(l.decided_at)}: {l.returned_note}. Not sent to the staff member.
         </p>
       )}
       {l.status === "rejected" && (
@@ -109,7 +121,7 @@ export default async function WarningLetterPage({ params }: { params: Promise<{ 
         <p className="mt-6 border-t border-black/5 pt-3 text-xs text-black/45">
           {LETTER_KINDS[l.kind] ?? l.kind}
           {l.auto ? " · issued automatically" : ""}
-          {l.decided_by_name && l.status === "sent" ? ` · approved by ${l.decided_by_name}` : ""}
+          {l.status === "sent" && (l.approved_by_name ?? l.decided_by_name) ? ` · approved by ${l.approved_by_name ?? l.decided_by_name}${l.approved_at ? ` on ${formatDateTime(l.approved_at)}` : ""}` : ""}
         </p>
       </article>
 
@@ -144,13 +156,30 @@ export default async function WarningLetterPage({ params }: { params: Promise<{ 
         <LetterActions
           id={l.id}
           canAck={mine && l.status === "sent" && !l.ack_at}
-          canApprove={canDecide(staff, l) && l.status === "pending" && !mine}
-          canWithdraw={l.status === "pending" && (l.created_by === staff.id || staff.role === "super_admin")}
+          canApprove={canDecide(staff, l) && isOpen(l.status) && !mine}
+          canWithdraw={isOpen(l.status) && (l.created_by === staff.id || staff.role === "super_admin")}
+          canResubmit={l.status === "returned" && (l.created_by === staff.id || approver)}
           canRevoke={approver && l.status === "sent" && !mine}
           subject={l.subject}
           body={l.body}
         />
       </div>
+      {history.length > 0 && (
+        <div className="mx-auto max-w-3xl rounded-3xl bg-white p-5 text-sm soft-card ring-1 ring-black/5">
+          <h2 className="font-bold">History (audit trail)</h2>
+          <ul className="mt-2 space-y-1 text-black/70">
+            {history.map((h, i) => (
+              <li key={i}>
+                <span className="text-black/45">{formatDateTime(h.at)}</span> · <b>{h.action.replace(/_/g, " ")}</b>
+                {h.by_name ? ` by ${h.by_name}` : ""}
+                {h.detail && (h.detail.reason || h.detail.note || h.detail.email || h.detail.number)
+                  ? ` — ${String(h.detail.reason ?? h.detail.note ?? (h.detail.email ? `e-mail: ${h.detail.email}` : h.detail.number))}`
+                  : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

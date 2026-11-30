@@ -1,0 +1,5 @@
+# All free, open-source, commercially usable (see LICENCES.md). No paid API.
+numpy>=1.26
+opencv-python-headless>=4.9
+onnxruntime>=1.18
+psutil>=5.9

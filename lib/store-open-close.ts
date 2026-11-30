@@ -684,7 +684,16 @@ const nameOf = (staff: Map<string, Person>, code: string) => staff.get(code)?.na
 const mins = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 
 /** First (or last) entrance-camera detection of a store in a window. */
-async function edgeEvent(store: string, channels: number[], fromMs: number, toMs: number, last: boolean, humansOnly = true, lineCode = 0): Promise<{ id: number; at: number } | null> {
+async function edgeEvent(store: string, channels: number[], fromMs: number, toMs: number, last: boolean, humansOnly = true, lineCode = 0): Promise<{ id: number; at: number; vision?: string } | null> {
+  // Local vision engine: a confirmed walk from outside → threshold → inside (photo taken INSIDE the store),
+  // or inside → outside for the last exit; mannequins and people outside never produce one.
+  if (lineCode >= 0) {
+    const vision = await import("@/lib/vision");
+    if ((await vision.visionStores()).has(store)) {
+      const v = await vision.visionEdge(store, fromMs, toMs, last);
+      return v ? { id: 0, at: v.at, vision: v.id } : null;
+    }
+  }
   // With a doorway line on the entrance camera, only real crossings of the line (inside the door)
   // count: people seen through the glass outside never cross it. Falls back to any detection when
   // the line has not been crossed in the window (camera without a line).
@@ -738,7 +747,10 @@ async function camAlert(store: string, title: string, body: string) {
 export async function cameraCheckTick(at = new Date(), staffIn?: Map<string, Person>): Promise<string> {
   const { loadCctv } = await import("@/lib/cctv");
   const { links, watch } = await loadCctv();
-  if (!links.length) return "";
+  // Stores with a local vision engine camera are judged too (even without a recorder photo link).
+  const visionCams = await (await import("@/lib/vision")).listCameras().catch(() => []);
+  const camStores = [...new Set([...links.map((l) => l.store), ...visionCams.filter((c) => c.enabled).map((c) => c.store)])];
+  if (!camStores.length) return "";
   const { hoursOf } = await import("@/lib/business-day");
   const perf = await loadPerformanceSettings();
   const now = istNow(at);
@@ -747,7 +759,7 @@ export async function cameraCheckTick(at = new Date(), staffIn?: Map<string, Per
     .from("store_open_close")
     .select("day, store, closed_at, closed_notified_at, open_cam_flag, open_entry_at, open_cam_alerted_at, close_cam_flag, close_exit_at, close_cam_alerted_at")
     .in("day", days)
-    .in("store", links.map((l) => l.store));
+    .in("store", camStores);
   const rows = (data ?? []) as CamRow[];
   if (!rows.length) return "";
   const staff = staffIn ?? (await staffByCode());
@@ -757,9 +769,13 @@ export async function cameraCheckTick(at = new Date(), staffIn?: Map<string, Per
   const notes: string[] = [];
 
   for (const r of rows) {
-    const link = links.find((l) => l.store === r.store);
+    const vcam = visionCams.find((c) => c.enabled && c.store === r.store);
+    const link = links.find((l) => l.store === r.store) ?? (vcam ? { channels: [] as number[] } : undefined);
     // No entrance camera chosen: every camera (street, parking) would count, so nothing is judged.
-    if (!link || !link.channels.length) continue;
+    if (!link || (!link.channels.length && !vcam)) continue;
+    // Confirmation periods set on the engine camera (Settings → Cameras), else the defaults.
+    const openWaitMin = vcam?.open_confirm_min ?? CAM_OPEN_WAIT_MIN;
+    const closeWaitMin = vcam?.close_confirm_min ?? 20;
     const win = camWindows(hoursOf(perf, r.store), watch);
     const start = dayStartUtc(r.day);
     const deviceIds = Object.entries(devices).filter(([, st]) => st === r.store).map(([d]) => d);
@@ -782,7 +798,7 @@ export async function cameraCheckTick(at = new Date(), staffIn?: Map<string, Per
       const entry = await edgeEvent(r.store, link.channels, start + win.openFrom * 60_000, openEnd, false, watch.humansOnly, watch.walkinCode);
       if (!entry) {
         if (at.getTime() > openEnd) await supabaseAdmin.from("store_open_close").update({ open_cam_flag: "none" }).eq("day", r.day).eq("store", r.store);
-      } else if (at.getTime() >= entry.at + CAM_OPEN_WAIT_MIN * 60_000 && syncedTo >= entry.at + (CAM_MATCH_MIN + 1) * 60_000) {
+      } else if (at.getTime() >= entry.at + openWaitMin * 60_000 && syncedTo >= entry.at + (CAM_MATCH_MIN + 1) * 60_000) {
         const punches = await punchList();
         // Someone punched well before the camera saw anyone: the camera missed the opening.
         if (punches.length && punches[0].at < entry.at - CAM_MATCH_MIN * 60_000) {
@@ -803,10 +819,11 @@ export async function cameraCheckTick(at = new Date(), staffIn?: Map<string, Per
             : `First person entered at ${clockIST(entry.at)}; no SM / ASM / allowed person punched.${firstPunch ? ` First punch: ${nameOf(staff, firstPunch.code)} at ${clockIST(firstPunch.at)}.` : ""}`;
         await supabaseAdmin
           .from("store_open_close")
-          .update({ open_entry_at: new Date(entry.at).toISOString(), open_entry_event: entry.id, open_cam_flag: ok ? "ok" : "early", open_cam_flag_note: note })
+          .update({ open_entry_at: new Date(entry.at).toISOString(), open_entry_event: entry.vision ? null : entry.id, open_entry_vision: entry.vision ?? null, open_cam_flag: ok ? "ok" : "early", open_cam_flag_note: note })
           .eq("day", r.day)
           .eq("store", r.store);
-        await supabaseAdmin.from("cctv_events").update({ keep: true }).eq("id", entry.id);
+        if (entry.vision) await (await import("@/lib/vision")).keepVisionPhoto(entry.vision);
+        else await supabaseAdmin.from("cctv_events").update({ keep: true }).eq("id", entry.id);
         if (!ok && !r.open_cam_alerted_at) {
           const { data: claimed } = await supabaseAdmin
             .from("store_open_close")
@@ -823,7 +840,7 @@ export async function cameraCheckTick(at = new Date(), staffIn?: Map<string, Per
     // Closing: once the closing is known (closing notice sent) and 20 minutes after the last punch;
     // checked again while the night window lasts, in case someone is seen later.
     const closeEnd = start + win.closeTo * 60_000;
-    if (r.closed_notified_at && r.closed_at && at.getTime() >= Date.parse(r.closed_at) + 20 * 60_000 && (!r.close_cam_flag || (r.close_cam_flag === "ok" && at.getTime() <= closeEnd + 5 * 60_000))) {
+    if (r.closed_notified_at && r.closed_at && at.getTime() >= Date.parse(r.closed_at) + closeWaitMin * 60_000 && (!r.close_cam_flag || (r.close_cam_flag === "ok" && at.getTime() <= closeEnd + 5 * 60_000))) {
       const exit = await edgeEvent(r.store, link.channels, start + win.closeFrom * 60_000, closeEnd, true, watch.humansOnly);
       if (!exit) {
         if (!r.close_cam_flag && at.getTime() > closeEnd) await supabaseAdmin.from("store_open_close").update({ close_cam_flag: "none" }).eq("day", r.day).eq("store", r.store);
@@ -852,10 +869,11 @@ export async function cameraCheckTick(at = new Date(), staffIn?: Map<string, Per
           : `Last person seen leaving at ${clockIST(exit.at)}; no SM / ASM / allowed person punched out.${lastPunch ? ` Last punch: ${nameOf(staff, lastPunch.code)} at ${clockIST(lastPunch.at)}.` : ""}`;
       await supabaseAdmin
         .from("store_open_close")
-        .update({ close_exit_at: new Date(exit.at).toISOString(), close_exit_event: exit.id, close_cam_flag: ok ? "ok" : "late", close_cam_flag_note: note })
+        .update({ close_exit_at: new Date(exit.at).toISOString(), close_exit_event: exit.vision ? null : exit.id, close_exit_vision: exit.vision ?? null, close_cam_flag: ok ? "ok" : "late", close_cam_flag_note: note })
         .eq("day", r.day)
         .eq("store", r.store);
-      await supabaseAdmin.from("cctv_events").update({ keep: true }).eq("id", exit.id);
+      if (exit.vision) await (await import("@/lib/vision")).keepVisionPhoto(exit.vision);
+      else await supabaseAdmin.from("cctv_events").update({ keep: true }).eq("id", exit.id);
       if (!ok && !r.close_cam_alerted_at) {
         const { data: claimed } = await supabaseAdmin
           .from("store_open_close")
@@ -872,19 +890,19 @@ export async function cameraCheckTick(at = new Date(), staffIn?: Map<string, Per
 }
 
 /** Camera check of the days shown (first entry / last exit, flag, note). */
-export type CamEdge = { at: string | null; event: number | null; flag: CamFlag | null; note: string | null };
+export type CamEdge = { at: string | null; event: number | null; vision?: string | null; flag: CamFlag | null; note: string | null };
 export async function loadCamEdges(store: string, days: string[]): Promise<Map<string, { open: CamEdge; close: CamEdge }>> {
   const out = new Map<string, { open: CamEdge; close: CamEdge }>();
   if (!days.length) return out;
   const { data } = await supabaseAdmin
     .from("store_open_close")
-    .select("day, open_entry_at, open_entry_event, open_cam_flag, open_cam_flag_note, close_exit_at, close_exit_event, close_cam_flag, close_cam_flag_note")
+    .select("day, open_entry_at, open_entry_event, open_entry_vision, open_cam_flag, open_cam_flag_note, close_exit_at, close_exit_event, close_exit_vision, close_cam_flag, close_cam_flag_note")
     .eq("store", store)
     .in("day", days);
   for (const r of (data ?? []) as Record<string, string | number | null>[]) {
     out.set(String(r.day), {
-      open: { at: (r.open_entry_at as string) ?? null, event: (r.open_entry_event as number) ?? null, flag: (r.open_cam_flag as CamFlag) ?? null, note: (r.open_cam_flag_note as string) ?? null },
-      close: { at: (r.close_exit_at as string) ?? null, event: (r.close_exit_event as number) ?? null, flag: (r.close_cam_flag as CamFlag) ?? null, note: (r.close_cam_flag_note as string) ?? null },
+      open: { at: (r.open_entry_at as string) ?? null, event: (r.open_entry_event as number) ?? null, vision: (r.open_entry_vision as string) ?? null, flag: (r.open_cam_flag as CamFlag) ?? null, note: (r.open_cam_flag_note as string) ?? null },
+      close: { at: (r.close_exit_at as string) ?? null, event: (r.close_exit_event as number) ?? null, vision: (r.close_exit_vision as string) ?? null, flag: (r.close_cam_flag as CamFlag) ?? null, note: (r.close_cam_flag_note as string) ?? null },
     });
   }
   return out;

@@ -50,7 +50,11 @@ async function dayTick() {
     return [m?.open, m?.close].filter((x): x is number => typeof x === "number");
   }).catch((e) => `cctv clean-up error: ${e instanceof Error ? e.message : e}`);
   if (cam) console.log(cam);
-  // AI photo check of the doorway photos, and the daily e-mail about the people to watch.
+  // Local vision engine: old event photos (events themselves are kept).
+  const { visionCleanupTick } = await import("@/lib/vision");
+  const vc = await visionCleanupTick().catch((e) => `vision clean-up error: ${e instanceof Error ? e.message : e}`);
+  if (vc) console.log(vc);
+  // AI photo check of the doorway photos, and the daily e-mail about the people to watch (paid AI: off unless CAMERA_AI_PAID=1).
   const ai = await import("@/lib/camera-ai");
   const aiRes = await ai.cameraAiTick().catch((e) => `camera AI error: ${e instanceof Error ? e.message : e}`);
   if (aiRes) console.log("Camera AI:", aiRes);

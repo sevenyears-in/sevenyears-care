@@ -58,6 +58,12 @@ export async function saveAiSettings(s: CameraAiSettings) {
   if (error) throw error;
 }
 
+/**
+ * The paid photo check is OFF unless the hosting has CAMERA_AI_PAID=1 (30 Nov 2026: counting moved to the
+ * local vision engine, lib/vision.ts — no per-photo charges). Keys left in the hosting are not used.
+ */
+export const paidAiAllowed = () => process.env.CAMERA_AI_PAID === "1";
+
 /** Which AI service the hosting has a key for. */
 export function aiProvider(): "anthropic" | "openai" | null {
   if (process.env.ANTHROPIC_API_KEY) return "anthropic";
@@ -426,7 +432,7 @@ export async function recheckToday(store: string): Promise<number> {
 
 /** Called every minute: checks up to a few new doorway photos. */
 export async function cameraAiTick(): Promise<string> {
-  if (g.__syAiBusy || !aiProvider()) return "";
+  if (g.__syAiBusy || !aiProvider() || !paidAiAllowed()) return "";
   g.__syAiBusy = true;
   try {
     const s = await loadAiSettings();
@@ -533,6 +539,7 @@ export function inOut(rows: { at: string; direction: string }[]) {
 
 /** Called every minute: at the report time, e-mails each person's day and deletes the sightings. */
 export async function watchReportTick(): Promise<string> {
+  if (!paidAiAllowed()) return ""; // the people-to-watch sightings came from the paid AI
   const s = await loadAiSettings();
   const now = istNow();
   const [h, m] = s.reportTime.split(":").map(Number);
