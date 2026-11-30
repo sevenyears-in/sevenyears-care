@@ -7,7 +7,7 @@ export const LETTER_KINDS = {
   conduct: "Conduct / behaviour",
   other: "Other",
   // Issued by the automatic rules (Warning letters → Automatic letters).
-  reminder: "Reminder (late coming)",
+  reminder: "Reminder",
   pip: "Performance Improvement Plan",
   second: "Second warning (performance)",
   final: "Final warning (performance)",

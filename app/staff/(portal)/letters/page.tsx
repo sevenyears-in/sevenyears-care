@@ -68,7 +68,12 @@ export default async function WarningLettersPage({ searchParams }: { searchParam
 
       {lists.mine.length > 0 && <List title="Letters to me" letters={lists.mine} mine />}
       {canApproveLetters(staff.role) && (
-        <List title="Waiting for approval" letters={lists.toApprove} empty="Nothing is waiting for your approval." />
+        <List
+          title="Waiting for your review and approval"
+          note="Every automatic letter, and every letter written by HR, a Director or a Store Manager, comes here first as Pending Review. Nothing reaches the staff member until you open it and press Approve. You can also Edit then approve, Return for investigation, or Reject."
+          letters={lists.toApprove}
+          empty="Nothing is waiting for your review right now. New letters will appear here."
+        />
       )}
       {writer && (
         <List
@@ -98,10 +103,11 @@ function state(l: Letter, mine = false) {
   return { label: "Acknowledged", tone: "bg-green-50 text-green-700", bar: "bg-green-500" };
 }
 
-function List({ title, letters, empty, mine = false }: { title: string; letters: Letter[]; empty?: string; mine?: boolean }) {
+function List({ title, note, letters, empty, mine = false }: { title: string; note?: string; letters: Letter[]; empty?: string; mine?: boolean }) {
   return (
     <section className="space-y-3">
       <h2 className="text-xl font-bold">{title}</h2>
+      {note && <p className="-mt-1 text-sm text-black/55">{note}</p>}
       {letters.length === 0 ? (
         <p className="soft-card rounded-3xl bg-white p-5 text-sm text-black/55 ring-1 ring-black/5">{empty}</p>
       ) : (
@@ -128,7 +134,9 @@ function List({ title, letters, empty, mine = false }: { title: string; letters:
                   </p>
                   <p className="mt-1 text-xs text-black/45">
                     {l.status === "sent" || l.status === "revoked"
-                      ? `Issued ${formatDate(l.sent_at)} by ${l.issued_by_name ?? ""}${!mine && l.seen_at ? ` · opened ${formatDateTime(l.seen_at)}` : ""}${l.ack_at ? ` · acknowledged ${formatDateTime(l.ack_at)}` : ""}`
+                      ? `Issued ${formatDate(l.sent_at)} by ${l.issued_by_name ?? ""}${
+                          mine ? "" : l.approved_at ? ` · approved by ${l.approved_by_name ?? ""}` : l.auto ? " · sent automatically before review was required (no approval)" : ""
+                        }${!mine && l.seen_at ? ` · opened ${formatDateTime(l.seen_at)}` : ""}${l.ack_at ? ` · acknowledged ${formatDateTime(l.ack_at)}` : ""}`
                       : `Written ${formatDate(l.created_at)} by ${l.created_by_name ?? ""}`}
                   </p>
                 </Link>
