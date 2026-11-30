@@ -6,7 +6,8 @@ import { istNow } from "@/lib/business-day";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { eventPhotos } from "@/lib/cctv";
 import { loadMarks } from "@/lib/camera-ai";
-import { RecheckButton, WalkinMark } from "@/components/WalkinMark";
+import { DayCheckButton, RecheckButton, WalkinMark } from "@/components/WalkinMark";
+import { CHECK_ROLES, dayCheck } from "@/lib/walkin-check";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Walk-in photos" };
@@ -34,7 +35,7 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour:
 export default async function WalkinPhotosPage({ searchParams }: { searchParams: Promise<{ store?: string; day?: string; show?: string }> }) {
   const staff = await getCurrentStaff();
   if (!staff) redirect("/staff/login");
-  if (!["super_admin", "director", "admin", "operations_manager"].includes(staff.role)) redirect("/staff/performance");
+  if (!["super_admin", "director", "admin", "operations_manager", "hr_head", "hr_executive"].includes(staff.role)) redirect("/staff/performance");
   const sp = await searchParams;
   const { loadCctv } = await import("@/lib/cctv");
   const { links, watch } = await loadCctv();
@@ -91,6 +92,7 @@ export default async function WalkinPhotosPage({ searchParams }: { searchParams:
   }
   const counted = items.filter((i) => i.kind === "counted" || i.kind === "same");
   const list = show === "all" ? items.filter((i) => i.kind !== "waiting") : items.filter((i) => counted.includes(i) || i.kind === "markedStaff");
+  const checked = await dayCheck(store, day).catch(() => null);
   const urls = await eventPhotos(list.map((i) => i.id)).catch(() => new Map<number, string>());
   const customers = counted.reduce((n, i) => n + i.customers, 0);
   const q = (o: Record<string, string>) => `?${new URLSearchParams({ store, day, ...(show === "all" ? { show } : {}), ...o })}`;
@@ -114,6 +116,8 @@ export default async function WalkinPhotosPage({ searchParams }: { searchParams:
           ← Store dashboard
         </Link>
       </div>
+
+      <DayCheckButton store={store} day={day} checked={checked} canCheck={CHECK_ROLES.includes(staff.role)} />
 
       <div className="flex flex-wrap gap-2">
         {stores.map((s) => (
