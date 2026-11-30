@@ -6,8 +6,11 @@
 //   3. staff by uniform colour (black top and trousers / maroon Store Manager shirt), or learned from
 //      the manager's "Not a walk-in" / "This is a customer" marks on similar-looking people;
 //   4. a customer who was already counted in the last 45 minutes (looks the same) is not counted again;
-//   5. it keeps learning by itself during the day: someone who looks the same in many photos over hours
-//      (staff in their own clothes, housekeeping) is not a walk-in — earlier photos are corrected too.
+//   5. it keeps learning by itself during the day, and earlier photos are corrected too:
+//      - whoever walks in just before a punch on the store's attendance machine is staff (their look that day);
+//      - whoever comes in before the store opens is staff;
+//      - someone who looks the same in many photos over hours (housekeeping, staff in their own clothes)
+//        works there and is not a walk-in.
 // The result goes into cctv_events.ai in the same shape the walk-in count (lib/walkins.ts) reads.
 
 import { mkdir, stat, writeFile } from "node:fs/promises";
@@ -21,7 +24,7 @@ type Session = import("onnxruntime-node").InferenceSession;
 
 const MODEL = "yolox_s";
 const MODEL_URL = `https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/${MODEL}.onnx`;
-const RECENT_MIN = 45;
+const RECENT_MIN = 90;
 
 /**
  * Where the doorway line is on each entrance camera (fractions of the photo: left, right, height).
@@ -196,7 +199,7 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
     // Learned by itself today: this look has been in the store all day (someone who works there).
     if (role === "customer" && regulars.some((v) => similarity(vec, v) >= SAME_LOOK)) {
       role = "staff";
-      why = `${SEEN_ALL_DAY} (${l.why})`;
+      why = `same look as someone who works here today (staff punch / seen all day) — not a walk-in (${l.why})`;
     }
     // Learned from the manager's marks: the most similar marked person decides.
     let best = 0;
@@ -278,8 +281,17 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
   });
   const customerMarks = (await learned(store)).filter((t) => t.label === "customer").map((t) => t.vec);
   const regulars: number[][] = [];
+  const markedCustomer = (vec: number[]) => customerMarks.some((v) => similarity(vec, v) >= 0.93);
+  // Known staff of the day: who walked in just before punching on the store's attendance machine,
+  // and who came in before the store opened.
+  const why = new Map<number[], string>();
+  for (const { vec, reason } of await staffOfDay(store, day, rows)) {
+    if (markedCustomer(vec)) continue;
+    regulars.push(vec);
+    why.set(vec, reason);
+  }
   const isRegular = (vec: number[]) => {
-    if (customerMarks.some((v) => similarity(vec, v) >= 0.93)) return false;
+    if (markedCustomer(vec)) return false;
     const rowsSeen = new Set<number>();
     const hours = new Set<number>();
     let inside = 0;
@@ -295,16 +307,17 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
       first = Math.min(first, o.t);
       last = Math.max(last, o.t);
     }
-    return rowsSeen.size >= 6 && hours.size >= 3 && last - first >= 2 * 3_600_000 && inside >= 2;
+    return rowsSeen.size >= 5 && hours.size >= 2 && last - first >= 90 * 60_000 && inside >= 1;
   };
   const changed = new Set<number>();
   for (const o of all) {
-    if (o.p.role !== "customer") continue;
-    if (!regulars.some((v) => similarity(o.p.vec, v) >= SAME_LOOK) && !isRegular(o.p.vec)) continue;
-    if (!regulars.some((v) => similarity(o.p.vec, v) >= 0.99)) regulars.push(o.p.vec);
+    if (o.p.role !== "customer" || markedCustomer(o.p.vec)) continue;
+    const known = regulars.find((v) => similarity(o.p.vec, v) >= SAME_LOOK);
+    if (!known && !isRegular(o.p.vec)) continue;
+    if (!known) regulars.push(o.p.vec);
     o.p.role = "staff";
     o.p.staff = true;
-    o.p.why = o.p.clothes = `${SEEN_ALL_DAY} (${o.p.why.replace(/ — already inside.*$/, "")})`;
+    o.p.why = o.p.clothes = `${(known && why.get(known)) || SEEN_ALL_DAY} (${o.p.why.replace(/ — already inside.*$/, "")})`;
     o.p.new = false;
     changed.add(o.row);
   }
@@ -316,6 +329,52 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
     await supabaseAdmin.from("cctv_events").update({ ai }).eq("id", r.id);
   }
   return changed.size;
+}
+
+/**
+ * Looks of the people who work at the store that day, learned without anyone marking:
+ *  - the person who came through the door in the few minutes before each punch on the store's
+ *    attendance machine (staff arriving, coming back from lunch);
+ *  - everyone who came in before the store was opened.
+ */
+async function staffOfDay(store: string, day: string, rows: { event_at: string; ai: { persons: ServerPerson[] } | null }[]) {
+  const out: { vec: number[]; reason: string }[] = [];
+  const doorPeople = (from: number, to: number) =>
+    rows
+      .filter((r) => {
+        const t = Date.parse(r.event_at);
+        return t >= from && t <= to;
+      })
+      .flatMap((r) => (r.ai?.persons ?? []).filter((p) => p.role !== "static" && p.door && p.vec?.length));
+  try {
+    const { deviceStores, loadOpenClose } = await import("@/lib/store-open-close");
+    const devices = Object.entries(await deviceStores())
+      .filter(([, st]) => st === store)
+      .map(([d]) => d);
+    const start = Date.parse(`${day}T00:00:00+05:30`);
+    if (devices.length) {
+      const { data } = await supabaseAdmin
+        .from("attendance_punches")
+        .select("punch_time")
+        .in("device", devices)
+        .gte("punch_time", new Date(start).toISOString())
+        .lt("punch_time", new Date(start + 86_400_000).toISOString())
+        .limit(1000);
+      for (const p of (data ?? []) as { punch_time: string }[]) {
+        const at = Date.parse(p.punch_time);
+        const people = doorPeople(at - 5 * 60_000, at + 2 * 60_000);
+        // Only when it is clear who it was (one or two people at the door then).
+        if (people.length && people.length <= 2) for (const q of people) out.push({ vec: q.vec, reason: "came in just before a staff punch on the attendance machine — staff" });
+      }
+    }
+    const oc = await loadOpenClose(store, day);
+    if (oc?.openedAt) {
+      for (const q of doorPeople(start, Date.parse(oc.openedAt) + 2 * 60_000)) out.push({ vec: q.vec, reason: "came in before the store opened — staff" });
+    }
+  } catch {
+    // Attendance not available: the other checks still run.
+  }
+  return out;
 }
 
 export async function serverVisionOn() {
