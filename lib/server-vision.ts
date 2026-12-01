@@ -22,6 +22,7 @@ import path from "node:path";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { decodeJpeg, decodePersons, iou, look, preprocess, similarity, INPUT, type Box } from "@/lib/vision-core";
 import { COUNTER_CAMERAS, counterChannel } from "@/lib/counter-cameras";
+import { clipCustomer, clipError } from "@/lib/clip-check";
 
 type Ort = typeof import("onnxruntime-node");
 type Session = import("onnxruntime-node").InferenceSession;
@@ -76,6 +77,8 @@ export type ServerPerson = {
   dark?: boolean;
   /** Confirmed by a bill at the counter: always a customer (the other checks don't change it). */
   confirmed?: boolean;
+  /** People in black at the door: CLIP's opinion that this is a customer (burqa / abaya), 0–1. Shadow only. */
+  clip?: number | null;
   // Shape the Walk-in photos page shows ("What the AI saw").
   clothes: string;
   staff: boolean;
@@ -240,9 +243,12 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
     const already =
       role === "customer" && door && recent.some((r) => similarity(vec, r.vec) >= 0.92 && (!dark || (r.dark && now - r.at <= 5 * 60_000)));
     if (role === "customer" && !door) why = `${why} — already inside, away from the door (not counted)`;
-    persons.push({ box, role, why, already, door, vec, dark, clothes: why, staff: role !== "customer", moving: door ? "in" : "inside", new: door && !already });
+    // Second opinion (recorded only, the count doesn't use it yet): staff uniform or burqa / abaya?
+    const clip = dark && door ? await clipCustomer(img, b) : undefined;
+    persons.push({ box, role, why, already, door, vec, dark, ...(clip !== undefined ? { clip } : {}), clothes: why, staff: role !== "customer", moving: door ? "in" : "inside", new: door && !already });
   }
-  return summarise(persons);
+  const ce = persons.some((p) => p.clip === null) ? clipError() : null;
+  return { ...summarise(persons), ...(ce ? { clipError: ce.slice(0, 200) } : {}) };
 }
 
 /** Check one billing-counter photo: who stands on the customer side (their looks, for the bills). */
