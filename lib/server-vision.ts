@@ -63,7 +63,56 @@ const g = globalThis as unknown as {
   __svLearned?: Map<string, { at: number; items: { vec: number[]; label: "staff" | "customer" }[] }>;
   /** Per store: looks seen all day today (people who work there), and when they were last worked out. */
   __svRegulars?: Map<string, { day: string; at: number; vecs: number[][] }>;
+  /** Checked photos of a store-day, kept in memory (store|day → rows), so each photo check doesn't read
+   *  hundreds of rows from the database again (that used up the free plan's data transfer). */
+  __svDays?: Map<string, { rows: Map<number, DayRow>; maxAiAt: string; checkedAt: number }>;
 };
+
+type DayRow = { id: number; channel: number | null; event_at: string; ai_at: string | null; ai: { persons: ServerPerson[]; engine?: string; kind?: string; [k: string]: unknown } | null };
+
+/**
+ * The checked photos of one store on one day (India time), from memory. The first time a day is needed it
+ * is read once; after that only photos checked since (ai_at newer) are read, at most once a minute.
+ */
+async function dayRows(store: string, day: string): Promise<DayRow[]> {
+  g.__svDays ??= new Map();
+  const key = `${store}|${day}`;
+  let c = g.__svDays.get(key);
+  if (c && Date.now() - c.checkedAt < 60_000) return [...c.rows.values()];
+  const start = new Date(Date.parse(`${day}T00:00:00+05:30`)).toISOString();
+  const end = new Date(Date.parse(`${day}T00:00:00+05:30`) + 86_400_000).toISOString();
+  let q = supabaseAdmin
+    .from("cctv_events")
+    .select("id, channel, event_at, ai_at, ai")
+    .eq("store", store)
+    .gte("event_at", start)
+    .lt("event_at", end)
+    .not("ai_at", "is", null)
+    .order("ai_at")
+    .limit(3000);
+  if (c?.maxAiAt) q = q.gt("ai_at", c.maxAiAt);
+  const { data, error } = await q;
+  if (error) throw error;
+  if (!c) {
+    c = { rows: new Map(), maxAiAt: "", checkedAt: 0 };
+    g.__svDays.set(key, c);
+    // Keep only the last few days in memory.
+    for (const k of [...g.__svDays.keys()]) if (k.split("|")[1] < istDay(Date.now() - 4 * 86_400_000)) g.__svDays.delete(k);
+  }
+  for (const r of (data ?? []) as DayRow[]) {
+    c.rows.set(Number(r.id), r);
+    if (r.ai_at && r.ai_at > c.maxAiAt) c.maxAiAt = r.ai_at;
+  }
+  c.checkedAt = Date.now();
+  return [...c.rows.values()];
+}
+
+/** A photo just checked (or corrected) here: put it in the memory copy too. */
+function rememberRow(store: string, r: Omit<DayRow, "ai_at">) {
+  const c = g.__svDays?.get(`${store}|${istDay(r.event_at)}`);
+  if (!c) return;
+  c.rows.set(Number(r.id), { ...r, ai_at: new Date().toISOString() });
+}
 
 export type ServerPerson = {
   box: [number, number, number, number];
@@ -127,34 +176,25 @@ type Row = { id: number; store: string; channel: number | null; event_at: string
 
 /** Boxes of the recent checked photos of this camera (to find what never moves: mannequins). */
 async function recentBoxes(store: string, channel: number | null, before: string) {
-  let q = supabaseAdmin
-    .from("cctv_events")
-    .select("ai")
-    .eq("store", store)
-    .lt("event_at", before)
-    .gte("event_at", new Date(Date.parse(before) - 2 * 86_400_000).toISOString())
-    .not("ai_at", "is", null)
-    .order("event_at", { ascending: false })
-    .limit(80);
-  if (channel !== null) q = q.eq("channel", channel);
-  const { data } = await q;
-  return ((data ?? []) as { ai: Row["ai"] }[])
+  const t = Date.parse(before);
+  const days = [...new Set([istDay(t), istDay(t - 86_400_000), istDay(t - 2 * 86_400_000)])];
+  const rows = (await Promise.all(days.map((d) => dayRows(store, d)))).flat();
+  return rows
+    .filter((r) => r.event_at < before && Date.parse(r.event_at) >= t - 2 * 86_400_000 && (channel === null || r.channel === channel))
     .filter((r) => r.ai?.engine === "server" && r.ai.kind !== "counter")
+    .sort((a, b) => (a.event_at < b.event_at ? 1 : -1))
+    .slice(0, 80)
     .map((r) => (r.ai?.persons ?? []).map((p) => toBox(p.box)));
 }
 
 /** Customers already counted at this store in the last minutes. */
 async function recentCustomers(store: string, before: string) {
-  const { data } = await supabaseAdmin
-    .from("cctv_events")
-    .select("event_at, ai")
-    .eq("store", store)
-    .lt("event_at", before)
-    .gte("event_at", new Date(Date.parse(before) - RECENT_MIN * 60_000).toISOString())
-    .not("ai_at", "is", null)
-    .limit(300);
+  const t = Date.parse(before);
+  const from = t - RECENT_MIN * 60_000;
+  const days = [...new Set([istDay(t), istDay(from)])];
+  const data = (await Promise.all(days.map((d) => dayRows(store, d)))).flat().filter((r) => r.event_at < before && Date.parse(r.event_at) >= from);
   const out: { vec: number[]; at: number; dark: boolean }[] = [];
-  for (const r of (data ?? []) as { event_at: string; ai: Row["ai"] }[])
+  for (const r of data)
     if (r.ai?.kind !== "counter")
     for (const p of r.ai?.persons ?? []) if (p.role === "customer" && p.door !== false && !p.already && p.vec) out.push({ vec: p.vec, at: Date.parse(r.event_at), dark: isDark(p) });
   return out;
@@ -323,19 +363,7 @@ function istDay(at: string | number) {
  * A look the manager marked "This is a customer" is never taken out.
  */
 export async function relearnDay(store: string, day = istDay(Date.now())) {
-  const start = new Date(Date.parse(`${day}T00:00:00+05:30`)).toISOString();
-  const end = new Date(Date.parse(`${day}T00:00:00+05:30`) + 86_400_000).toISOString();
-  const { data } = await supabaseAdmin
-    .from("cctv_events")
-    .select("id, event_at, ai")
-    .eq("store", store)
-    .gte("event_at", start)
-    .lt("event_at", end)
-    .not("ai_at", "is", null)
-    .order("event_at")
-    .limit(2000);
-  type DayRow = { id: number; event_at: string; ai: (ReturnType<typeof summarise> & { engine?: string; kind?: string }) | null };
-  const fetched = ((data ?? []) as DayRow[]).filter((r) => r.ai?.engine === "server" && r.ai.persons);
+  const fetched = (await dayRows(store, day)).filter((r) => r.ai?.engine === "server" && r.ai.persons).sort((a, b) => (a.event_at < b.event_at ? -1 : 1));
   const rows = fetched.filter((r) => r.ai!.kind !== "counter");
   const counterRows = fetched.filter((r) => r.ai!.kind === "counter");
   const all: { row: number; t: number; p: ServerPerson }[] = [];
@@ -433,6 +461,7 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
     const r = rows[row];
     const ai = { ...r.ai!, ...summarise(r.ai!.persons) };
     await supabaseAdmin.from("cctv_events").update({ ai }).eq("id", r.id);
+    rememberRow(store, { ...r, ai });
   }
   return changed.size;
 }
@@ -619,6 +648,7 @@ export async function serverVisionTick(): Promise<string> {
         const bytes = new Uint8Array(await blob.arrayBuffer());
         const ai = isCounter ? await checkCounterPhoto(r, bytes) : await checkPhoto(r, bytes);
         await supabaseAdmin.from("cctv_events").update({ ai_at: new Date().toISOString(), ai }).eq("id", r.id);
+        rememberRow(r.store, { id: r.id, channel: r.channel, event_at: r.event_at, ai: ai as DayRow["ai"] });
         g.__svError = null;
         done++;
         if (istDay(r.event_at) !== istDay(Date.now())) earlierDays.add(`${r.store}|${istDay(r.event_at)}`);
