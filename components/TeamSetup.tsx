@@ -19,6 +19,8 @@ type Person = {
   targetStore?: string | null;
   /** Part-time salesperson without a login (PT code): target only. */
   partTime: boolean;
+  /** Part-time: marked as left on this day (but still billing / shown this month). */
+  leftOn?: string | null;
 };
 type Shift = { name: string; start: string; end?: string };
 type LeftPt = { userId: string; name: string; store: string | null; leftOn: string | null };
@@ -476,6 +478,36 @@ function PtLeft({ code, name, reload }: { code: string; name: string; reload: ()
   );
 }
 
+/** A part-time person marked as left who is still working: clear the mark. */
+function PtBack({ code, name, reload }: { code: string; name: string; reload: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+      <button
+        className={ghost}
+        disabled={busy}
+        title={`${name} has not left: still working`}
+        onClick={async () => {
+          setBusy(true);
+          setError("");
+          try {
+            await post({ action: "pt_left", code, leftOn: null });
+            reload();
+          } catch (e) {
+            setError(e instanceof Error ? e.message : "Could not save.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? "Saving…" : "Not left — working"}
+      </button>
+      {error && <span className="w-full text-xs text-red-700">{error}</span>}
+    </span>
+  );
+}
+
 /** Part-time staff who left: hidden from targets; "Working again" brings them back. */
 function LeftPtList({ list, reload }: { list: LeftPt[]; reload: () => void }) {
   const [busy, setBusy] = useState("");
@@ -550,6 +582,7 @@ function PersonRows({
         <td className="px-2 py-2">
           <span className="font-semibold">{p.name}</span> <span className="text-xs text-black/45">{p.userId}</span>
           {p.partTime && <span className="ml-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Part-time</span>}
+          {p.partTime && p.leftOn && <span className="ml-1.5 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">Marked left {day(p.leftOn)}</span>}
           {p.targetStore && <span className="ml-1.5 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800">Target by {p.targetStore} SM</span>}
         </td>
         <td className="px-2 py-2">{(p.partTime ? p.store : storeNow) ?? "—"}</td>
@@ -578,7 +611,7 @@ function PersonRows({
               {open ? "Close" : (p.shiftEditable ?? p.editable) ? "History / change" : "History"}
             </button>
           )}
-          {p.partTime && p.editable && <PtLeft code={p.userId} name={p.name} reload={reload} />}
+          {p.partTime && p.editable && (p.leftOn ? <PtBack code={p.userId} name={p.name} reload={reload} /> : <PtLeft code={p.userId} name={p.name} reload={reload} />)}
         </td>
       </tr>
       {open && (
