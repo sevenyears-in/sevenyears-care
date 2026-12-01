@@ -7,9 +7,7 @@
 //      the manager's "Not a walk-in" / "This is a customer" marks on similar-looking people;
 //   4. a customer who was already counted in the last 45 minutes (looks the same) is not counted again;
 //   5. it keeps learning by itself during the day, and earlier photos are corrected too:
-//      - black clothes can be the staff uniform OR a customer's burqa / abaya, so a person in black is
-//        staff only when a staff punch on the attendance machine matches (they came in just before it) or
-//        the store was not open yet; otherwise they are a customer;
+//      - black clothes are the staff uniform (not counted; this colour check can't tell a black burqa apart);
 //      - whoever walks in just before a punch on the store's attendance machine is staff (their look that day);
 //      - whoever comes in before the store opens is staff;
 //      - someone who looks the same in many photos over hours (housekeeping, staff in their own clothes)
@@ -208,12 +206,12 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
     // No colour (night camera) is not counted. The maroon Store Manager shirt is staff.
     let role: "staff" | "customer" = l.guess === "customer" ? "customer" : "staff";
     let why = l.why;
-    // Black top: the staff uniform looks the same as a customer's black burqa / abaya. Counted as a customer
-    // unless a staff punch matches (decided in relearnDay with the attendance machine).
+    // Black top: the staff uniform. (A black burqa / abaya looks the same to this check; counting every
+    // person in black as a customer counted staff walking in and out all day, so black = staff.)
     const dark = l.torso.dark >= 0.5 && !/maroon|night/.test(l.why);
     if (dark) {
-      role = "customer";
-      why = "black clothes (burqa / abaya or staff uniform) — customer unless a staff punch matches";
+      role = "staff";
+      why = "black clothes (staff uniform) — not counted";
     }
     // Learned by itself today: this look has been in the store all day (someone who works there).
     if (role === "customer" && !dark && regulars.some((v) => similarity(vec, v) >= SAME_LOOK)) {
@@ -396,6 +394,8 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
   // Confirmed by the bills: the customer at the counter when a bill was made came in through the door
   // before it. That doorway person is a customer, whatever the other checks said.
   for (const c of await billBuyers(store, day, counterRows)) {
+    // People in black all look alike: a bill can't tell which of them it was.
+    if (c.dark) continue;
     const before = all.filter((o) => o.p.door && o.t <= c.bill && o.t >= c.bill - (c.dark ? 60 : 120) * 60_000 && isDark(o.p) === c.dark);
     let pick: (typeof all)[number] | null = null;
     if (c.dark) {
