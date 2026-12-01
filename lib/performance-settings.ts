@@ -33,6 +33,7 @@ async function readPerformanceSettings(): Promise<PerformanceSettings> {
       salespersonLinks: v.salespersonLinks ?? {},
       excludedStores: v.excludedStores ?? DEFAULT_PERFORMANCE_SETTINGS.excludedStores,
       ptPeople: v.ptPeople ?? {},
+      targetStores: v.targetStores ?? {},
       groupLabels: v.groupLabels ?? {},
       customGroups: v.customGroups ?? [],
       incentiveStores: v.incentiveStores ?? {},

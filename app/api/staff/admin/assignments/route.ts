@@ -44,6 +44,7 @@ export async function GET(request: Request) {
       const a = all.get(code);
       const t = tgt.get(code);
       const store = s.store_name ? s.store_name.toUpperCase() : null;
+      const targetStore: string | null = settings.targetStores?.[code] ? settings.targetStores[code].toUpperCase() : null;
       return {
         userId: code,
         name: s.full_name,
@@ -52,11 +53,16 @@ export async function GET(request: Request) {
         stores: a?.store ?? [],
         target: t?.sales_target ? Number(t.sales_target) : null,
         abvTarget: t?.abv_target ? Number(t.abv_target) : null,
-        editable: inScope(scope, store, code),
+        /** Their target is set by this store's manager (when not their own store). */
+        targetStore,
+        // Targets: own store's manager, or the store set to set their target.
+        editable: inScope(scope, store, code) || (!!targetStore && inScope(scope, targetStore, code)),
+        // Shifts and transfers: only their own store's manager (and HR / admins).
+        shiftEditable: inScope(scope, store, code),
       };
     })
     .map((p) => ({ ...p, partTime: false }))
-    .filter((p) => scope.stores === null || (p.store && scope.stores.includes(p.store)));
+    .filter((p) => scope.stores === null || (p.store && scope.stores.includes(p.store)) || (p.targetStore && scope.stores.includes(p.targetStore)));
   // Part-time salespeople (no login): their store this month; targets only (no shift or transfer here).
   const allPt = (await ptStaffIn(m).catch(() => [])).filter((p) => scope.stores === null || (p.store && scope.stores.includes(p.store)));
   // Left before this month and no bill since: listed apart, so they can be marked working again.
@@ -73,7 +79,9 @@ export async function GET(request: Request) {
         stores: [],
         target: t?.sales_target ? Number(t.sales_target) : null,
         abvTarget: t?.abv_target ? Number(t.abv_target) : null,
+        targetStore: null,
         editable: scope.stores === null || inScope(scope, p.store, p.code),
+        shiftEditable: false,
         partTime: true,
         leftOn: p.leftOn,
       };
@@ -102,8 +110,12 @@ export async function POST(request: Request) {
   const by = auth.staff.fullName;
   // The person's current store decides whether this user may change them
   // (a part-time person: their store in the month of the target).
-  const allowedFor = async (userId: string, month?: string) => {
+  const allowedFor = async (userId: string, month?: string, forTargets = false) => {
     if (scope.stores === null) return true;
+    if (forTargets) {
+      const ts = (await loadPerformanceSettings()).targetStores?.[userId];
+      if (ts && inScope(scope, ts, userId)) return true;
+    }
     if (/^PT\d+$/.test(userId)) {
       const pt = (await ptStaffIn(month ?? todayISO().slice(0, 7))).find((p) => p.code === userId);
       return inScope(scope, pt?.store ?? null, userId);
@@ -158,7 +170,7 @@ export async function POST(request: Request) {
       for (const r of rows) {
         const userId = attendanceCode(r.userId);
         if (!userId) continue;
-        if (!(await allowedFor(userId, month))) return NextResponse.json({ error: "You can set targets only for your own team." }, { status: 403 });
+        if (!(await allowedFor(userId, month, true))) return NextResponse.json({ error: "You can set targets only for your own team." }, { status: 403 });
         const sales = money(r.sales);
         const abv = money(r.abv);
         if (Number.isNaN(sales) || Number.isNaN(abv)) return NextResponse.json({ error: "Targets must be amounts in rupees." }, { status: 400 });
@@ -172,6 +184,21 @@ export async function POST(request: Request) {
       if (remove.length) await supabaseAdmin.from("staff_sales_targets").delete().eq("month", month).in("user_id", remove);
       await logAudit(auth.staff, "targets", "set", null, { month, rows }).catch(() => undefined);
       forgetMonthReport();
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.action === "target_store") {
+      // Super Admin / HR: whose Store Manager sets this person's target (empty = their own store).
+      if (scope.stores !== null || !scope.transfer) return NextResponse.json({ error: "Only the Super Admin and HR can change this." }, { status: 403 });
+      const userId = attendanceCode(body.userId);
+      const store = String(body.store ?? "").trim().toUpperCase();
+      if (!userId) return NextResponse.json({ error: "Choose the person." }, { status: 400 });
+      const settings = await loadPerformanceSettings(true);
+      const targetStores = { ...(settings.targetStores ?? {}) };
+      if (store) targetStores[userId] = store;
+      else delete targetStores[userId];
+      await savePerformanceSettings({ targetStores });
+      await logAudit(auth.staff, "targets", "target_store", settings.targetStores?.[userId] ?? null, { userId, store: store || null }).catch(() => undefined);
       return NextResponse.json({ ok: true });
     }
 

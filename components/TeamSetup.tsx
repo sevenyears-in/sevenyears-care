@@ -13,6 +13,10 @@ type Person = {
   target: number | null;
   abvTarget: number | null;
   editable: boolean;
+  /** Shifts / transfers (only their own store's manager); targets use `editable`. */
+  shiftEditable?: boolean;
+  /** Their target is set by this store's manager (when it isn't their own store). */
+  targetStore?: string | null;
   /** Part-time salesperson without a login (PT code): target only. */
   partTime: boolean;
 };
@@ -380,6 +384,59 @@ function PeopleCard({ data, reload, month, setMonth }: { data: Data; reload: () 
 }
 
 /** Part-time person: mark as left (their last working day). */
+/** Super Admin / HR: which store's manager sets this person's target (e.g. a Corporate Office CSA who sells for Vatakara). */
+function TargetBy({ p, stores, reload }: { p: Person; stores: string[]; reload: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [store, setStore] = useState(p.targetStore ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await post({ action: "target_store", userId: p.userId, store });
+      setEditing(false);
+      reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="md:col-span-2">
+      <p className="text-sm font-bold">Target set by</p>
+      {!editing ? (
+        <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+          {p.targetStore ? `The Store Manager of ${p.targetStore} (as well as HR / admins)` : `Their own store's manager (${p.store ?? "no store"})`}
+          <button className={ghost} onClick={() => { setStore(p.targetStore ?? ""); setEditing(true); }}>
+            Edit
+          </button>
+        </p>
+      ) : (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <select className={input} value={store} onChange={(e) => setStore(e.target.value)}>
+            <option value="">Their own store&apos;s manager</option>
+            {stores.filter((x) => x !== p.store).map((x) => (
+              <option key={x} value={x}>
+                Store Manager of {x}
+              </option>
+            ))}
+          </select>
+          <button className={primary} disabled={busy} onClick={save}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+          <button className={ghost} disabled={busy} onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      <p className="mt-1 text-xs text-black/50">That Store Manager can then set this person&apos;s monthly sales and ABV targets (not their shift or store).</p>
+      {error && <p className="mt-1 text-xs text-red-700">{error}</p>}
+    </div>
+  );
+}
+
 function PtLeft({ code, name, reload }: { code: string; name: string; reload: () => void }) {
   const [asking, setAsking] = useState(false);
   const [day, setDay] = useState(today());
@@ -493,6 +550,7 @@ function PersonRows({
         <td className="px-2 py-2">
           <span className="font-semibold">{p.name}</span> <span className="text-xs text-black/45">{p.userId}</span>
           {p.partTime && <span className="ml-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Part-time</span>}
+          {p.targetStore && <span className="ml-1.5 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800">Target by {p.targetStore} SM</span>}
         </td>
         <td className="px-2 py-2">{(p.partTime ? p.store : storeNow) ?? "—"}</td>
         <td className="px-2 py-2">
@@ -517,7 +575,7 @@ function PersonRows({
         <td className="px-2 py-2 text-right">
           {!p.partTime && (
             <button className={ghost} onClick={toggle}>
-              {open ? "Close" : p.editable ? "History / change" : "History"}
+              {open ? "Close" : (p.shiftEditable ?? p.editable) ? "History / change" : "History"}
             </button>
           )}
           {p.partTime && p.editable && <PtLeft code={p.userId} name={p.name} reload={reload} />}
@@ -527,8 +585,9 @@ function PersonRows({
         <tr>
           <td colSpan={6} className="px-2 pb-4">
             <div className="grid gap-4 rounded-2xl bg-black/[0.02] p-4 ring-1 ring-black/5 md:grid-cols-2">
-              <History title="Shift" kind="shift" p={p} rows={p.shift} options={data.shifts.map((s) => s.name)} defaultNote={`Before the first change: ${data.shifts[0]?.name}`} reload={reload} canEdit={p.editable} canDelete={p.editable && data.can.delete} />
-              <History title="Store" kind="store" p={p} rows={p.stores} options={data.stores} defaultNote={`No transfers yet: ${p.store ?? "no store"} on every day`} reload={reload} canEdit={p.editable && data.can.transfer} canDelete={p.editable && data.can.delete && data.can.transfer} />
+              <History title="Shift" kind="shift" p={p} rows={p.shift} options={data.shifts.map((s) => s.name)} defaultNote={`Before the first change: ${data.shifts[0]?.name}`} reload={reload} canEdit={p.shiftEditable ?? p.editable} canDelete={(p.shiftEditable ?? p.editable) && data.can.delete} />
+              <History title="Store" kind="store" p={p} rows={p.stores} options={data.stores} defaultNote={`No transfers yet: ${p.store ?? "no store"} on every day`} reload={reload} canEdit={(p.shiftEditable ?? p.editable) && data.can.transfer} canDelete={(p.shiftEditable ?? p.editable) && data.can.delete && data.can.transfer} />
+              {data.can.allStores && data.can.transfer && <TargetBy p={p} stores={data.stores} reload={reload} />}
             </div>
           </td>
         </tr>

@@ -54,6 +54,9 @@ export type PerformanceSettings = {
   salespersonLinks: Record<string, string>;
   /** Daily-wages staff (no employee code): PT1, PT2 … */
   ptPeople: Record<string, PtPerson>;
+  /** Staff whose sales target is set by another store's Store Manager (User ID → store), e.g. a CSA in
+   *  the Corporate Office who sells for Vatakara. */
+  targetStores: Record<string, string>;
   /** Own names for the groups (e.g. "CSA" instead of "Sales Team (CSA)"), also the names of added groups. */
   groupLabels: Partial<Record<IncentiveGroup, string>>;
   /** Groups added in Settings (keys; their names are in groupLabels). */
@@ -115,6 +118,7 @@ export const DEFAULT_PERFORMANCE_SETTINGS: PerformanceSettings = {
   dutiesRequired: 26,
   salespersonLinks: {},
   ptPeople: {},
+  targetStores: {},
   groupLabels: {},
   customGroups: [],
   incentiveStores: {},
