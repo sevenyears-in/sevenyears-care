@@ -7,6 +7,9 @@
 //      the manager's "Not a walk-in" / "This is a customer" marks on similar-looking people;
 //   4. a customer who was already counted in the last 45 minutes (looks the same) is not counted again;
 //   5. it keeps learning by itself during the day, and earlier photos are corrected too:
+//      - black clothes can be the staff uniform OR a customer's burqa / abaya, so a person in black is
+//        staff only when a staff punch on the attendance machine matches (they came in just before it) or
+//        the store was not open yet; otherwise they are a customer;
 //      - whoever walks in just before a punch on the store's attendance machine is staff (their look that day);
 //      - whoever comes in before the store opens is staff;
 //      - someone who looks the same in many photos over hours (housekeeping, staff in their own clothes)
@@ -68,6 +71,8 @@ export type ServerPerson = {
   /** Standing at the doorway line (the one who just came in). */
   door?: boolean;
   vec: number[];
+  /** Dressed in black (staff uniform or burqa / abaya): decided by the attendance punches, not by looks. */
+  dark?: boolean;
   // Shape the Walk-in photos page shows ("What the AI saw").
   clothes: string;
   staff: boolean;
@@ -136,14 +141,15 @@ async function recentBoxes(store: string, channel: number | null, before: string
 async function recentCustomers(store: string, before: string) {
   const { data } = await supabaseAdmin
     .from("cctv_events")
-    .select("ai")
+    .select("event_at, ai")
     .eq("store", store)
     .lt("event_at", before)
     .gte("event_at", new Date(Date.parse(before) - RECENT_MIN * 60_000).toISOString())
     .not("ai_at", "is", null)
     .limit(300);
-  const out: number[][] = [];
-  for (const r of (data ?? []) as { ai: Row["ai"] }[]) for (const p of r.ai?.persons ?? []) if (p.role === "customer" && p.door !== false && !p.already && p.vec) out.push(p.vec);
+  const out: { vec: number[]; at: number; dark: boolean }[] = [];
+  for (const r of (data ?? []) as { event_at: string; ai: Row["ai"] }[])
+    for (const p of r.ai?.persons ?? []) if (p.role === "customer" && p.door !== false && !p.already && p.vec) out.push({ vec: p.vec, at: Date.parse(r.event_at), dark: isDark(p) });
   return out;
 }
 
@@ -193,18 +199,26 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
       persons.push({ box, role: "static", why: "does not move (mannequin / display)", vec, clothes: "does not move (mannequin / display)", staff: true, moving: "still" });
       continue;
     }
-    // "Unsure" (no colour at night, or a black top with other trousers) is not counted as a customer.
+    // No colour (night camera) is not counted. The maroon Store Manager shirt is staff.
     let role: "staff" | "customer" = l.guess === "customer" ? "customer" : "staff";
     let why = l.why;
+    // Black top: the staff uniform looks the same as a customer's black burqa / abaya. Counted as a customer
+    // unless a staff punch matches (decided in relearnDay with the attendance machine).
+    const dark = l.torso.dark >= 0.5 && !/maroon|night/.test(l.why);
+    if (dark) {
+      role = "customer";
+      why = "black clothes (burqa / abaya or staff uniform) — customer unless a staff punch matches";
+    }
     // Learned by itself today: this look has been in the store all day (someone who works there).
-    if (role === "customer" && regulars.some((v) => similarity(vec, v) >= SAME_LOOK)) {
+    if (role === "customer" && !dark && regulars.some((v) => similarity(vec, v) >= SAME_LOOK)) {
       role = "staff";
       why = `same look as someone who works here today (staff punch / seen all day) — not a walk-in (${l.why})`;
     }
     // Learned from the manager's marks: the most similar marked person decides.
     let best = 0;
     let bestLabel: "staff" | "customer" | null = null;
-    for (const t of taught) {
+    // (Not for people in black: every black uniform and every burqa look alike in colour.)
+    for (const t of dark ? [] : taught) {
       const s = similarity(vec, t.vec);
       if (s > best) {
         best = s;
@@ -216,9 +230,13 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
       why = `${bestLabel === "staff" ? "looks like someone you marked Not a walk-in" : "looks like a customer you marked"} (${l.why})`;
     }
     const door = atDoor(row.store, b, img.width, img.height);
-    const already = role === "customer" && door && recent.some((v) => similarity(vec, v) >= 0.92);
+    // The same customer coming back is counted once. People in black all look alike, so for them only a
+    // crossing within the same few minutes is taken as the same person.
+    const now = Date.parse(row.event_at);
+    const already =
+      role === "customer" && door && recent.some((r) => similarity(vec, r.vec) >= 0.92 && (!dark || (r.dark && now - r.at <= 5 * 60_000)));
     if (role === "customer" && !door) why = `${why} — already inside, away from the door (not counted)`;
-    persons.push({ box, role, why, already, door, vec, clothes: why, staff: role !== "customer", moving: door ? "in" : "inside", new: door && !already });
+    persons.push({ box, role, why, already, door, vec, dark, clothes: why, staff: role !== "customer", moving: door ? "in" : "inside", new: door && !already });
   }
   return summarise(persons);
 }
@@ -249,6 +267,11 @@ function summarise(persons: ServerPerson[]) {
 }
 
 const SAME_LOOK = 0.95;
+/** Dressed in black (also for photos checked before the flag existed: torso mostly dark). */
+function isDark(p: ServerPerson) {
+  if (typeof p.dark === "boolean") return p.dark;
+  return (p.vec?.[0] ?? 0) >= 0.5 && !/maroon/.test(p.why ?? "");
+}
 const SEEN_ALL_DAY = "seen in the store all day — works here, not a walk-in";
 /** The store day (India time) of a moment. */
 function istDay(at: string | number) {
@@ -285,7 +308,8 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
   // Known staff of the day: who walked in just before punching on the store's attendance machine,
   // and who came in before the store opened.
   const why = new Map<number[], string>();
-  for (const { vec, reason } of await staffOfDay(store, day, rows)) {
+  const known = await staffOfDay(store, day, rows);
+  for (const { vec, reason } of known.seeds) {
     if (markedCustomer(vec)) continue;
     regulars.push(vec);
     why.set(vec, reason);
@@ -298,7 +322,7 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
     let first = Infinity;
     let last = -Infinity;
     for (const o of all) {
-      if (similarity(vec, o.p.vec) < SAME_LOOK) continue;
+      if (isDark(o.p) || similarity(vec, o.p.vec) < SAME_LOOK) continue;
       if (!rowsSeen.has(o.row)) {
         rowsSeen.add(o.row);
         if (o.p.door === false) inside++;
@@ -311,13 +335,25 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
   };
   const changed = new Set<number>();
   for (const o of all) {
-    if (o.p.role !== "customer" || markedCustomer(o.p.vec)) continue;
-    const known = regulars.find((v) => similarity(o.p.vec, v) >= SAME_LOOK);
-    if (!known && !isRegular(o.p.vec)) continue;
-    if (!known) regulars.push(o.p.vec);
+    if (o.p.role !== "customer") continue;
+    if (isDark(o.p)) {
+      // Black clothes: staff only when a staff punch matches, or the store was not open yet.
+      const reason = o.p.door && known.punchedAt(o.t);
+      if (!reason) continue;
+      o.p.role = "staff";
+      o.p.staff = true;
+      o.p.why = o.p.clothes = reason;
+      o.p.new = false;
+      changed.add(o.row);
+      continue;
+    }
+    if (markedCustomer(o.p.vec)) continue;
+    const knownLook = regulars.find((v) => similarity(o.p.vec, v) >= SAME_LOOK);
+    if (!knownLook && !isRegular(o.p.vec)) continue;
+    if (!knownLook) regulars.push(o.p.vec);
     o.p.role = "staff";
     o.p.staff = true;
-    o.p.why = o.p.clothes = `${(known && why.get(known)) || SEEN_ALL_DAY} (${o.p.why.replace(/ — already inside.*$/, "")})`;
+    o.p.why = o.p.clothes = `${(knownLook && why.get(knownLook)) || SEEN_ALL_DAY} (${o.p.why.replace(/ — already inside.*$/, "")})`;
     o.p.new = false;
     changed.add(o.row);
   }
@@ -339,13 +375,16 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
  */
 async function staffOfDay(store: string, day: string, rows: { event_at: string; ai: { persons: ServerPerson[] } | null }[]) {
   const out: { vec: number[]; reason: string }[] = [];
+  const punches: number[] = [];
+  let openedAt: number | null = null;
   const doorPeople = (from: number, to: number) =>
     rows
       .filter((r) => {
         const t = Date.parse(r.event_at);
         return t >= from && t <= to;
       })
-      .flatMap((r) => (r.ai?.persons ?? []).filter((p) => p.role !== "static" && p.door && p.vec?.length));
+      // Not people in black: their look matches every black uniform and every burqa (handled by punch time).
+      .flatMap((r) => (r.ai?.persons ?? []).filter((p) => p.role !== "static" && p.door && p.vec?.length && !isDark(p)));
   try {
     const { deviceStores, loadOpenClose } = await import("@/lib/store-open-close");
     const devices = Object.entries(await deviceStores())
@@ -355,11 +394,15 @@ async function staffOfDay(store: string, day: string, rows: { event_at: string; 
     if (devices.length) {
       const { data } = await supabaseAdmin
         .from("attendance_punches")
-        .select("punch_time")
+        .select("emp_code, punch_time")
         .in("device", devices)
         .gte("punch_time", new Date(start).toISOString())
         .lt("punch_time", new Date(start + 86_400_000).toISOString())
         .limit(1000);
+      // Coming-in punches: each person's 1st, 3rd, … punch of the day (2nd, 4th, … are going out).
+      const byPerson = new Map<string, number[]>();
+      for (const p of (data ?? []) as { emp_code: string; punch_time: string }[]) byPerson.set(p.emp_code, [...(byPerson.get(p.emp_code) ?? []), Date.parse(p.punch_time)]);
+      for (const times of byPerson.values()) times.sort((a, b) => a - b).forEach((t, i) => i % 2 === 0 && punches.push(t));
       for (const p of (data ?? []) as { punch_time: string }[]) {
         const at = Date.parse(p.punch_time);
         const people = doorPeople(at - 5 * 60_000, at + 2 * 60_000);
@@ -369,12 +412,41 @@ async function staffOfDay(store: string, day: string, rows: { event_at: string; 
     }
     const oc = await loadOpenClose(store, day);
     if (oc?.openedAt) {
+      openedAt = Date.parse(oc.openedAt);
       for (const q of doorPeople(start, Date.parse(oc.openedAt) + 2 * 60_000)) out.push({ vec: q.vec, reason: "came in before the store opened — staff" });
     }
   } catch {
     // Attendance not available: the other checks still run.
   }
-  return out;
+  // Each coming-in punch belongs to ONE person in black who came through the door just before it
+  // (staff walk in, then punch; the recorder and machine clocks differ a little). The nearest one is taken,
+  // so a customer in a burqa who happens to come in at the same time is still counted.
+  const darkAtDoor = rows
+    .flatMap((r) => (r.ai?.persons ?? []).filter((p) => p.door && p.role !== "static" && isDark(p)).map(() => Date.parse(r.event_at)))
+    .sort((a, b) => a - b);
+  const claimed = new Map<number, number>(); // entry time → how many people in black at that time are staff
+  for (const at of [...punches].sort((a, b) => a - b)) {
+    let best: number | null = null;
+    for (const t of darkAtDoor) {
+      if (t < at - 8 * 60_000 || t > at + 3 * 60_000) continue;
+      const free = darkAtDoor.filter((x) => x === t).length - (claimed.get(t) ?? 0);
+      if (free <= 0) continue;
+      if (best === null || Math.abs(at - t) < Math.abs(at - best)) best = t;
+    }
+    if (best !== null) claimed.set(best, (claimed.get(best) ?? 0) + 1);
+  }
+  const used = new Map<number, number>();
+  /** Why a person in black who came in at this moment is staff, or null (then: a customer). */
+  const punchedAt = (t: number) => {
+    if (openedAt !== null && t <= openedAt + 2 * 60_000) return "black uniform, came in before the store opened — staff";
+    const n = used.get(t) ?? 0;
+    if (n < (claimed.get(t) ?? 0)) {
+      used.set(t, n + 1);
+      return "black uniform, matched to a staff punch on the attendance machine — staff";
+    }
+    return null;
+  };
+  return { seeds: out, punchedAt };
 }
 
 export async function serverVisionOn() {
