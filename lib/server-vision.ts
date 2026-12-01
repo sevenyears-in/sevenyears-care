@@ -13,7 +13,9 @@
 //      - whoever walks in just before a punch on the store's attendance machine is staff (their look that day);
 //      - whoever comes in before the store opens is staff;
 //      - someone who looks the same in many photos over hours (housekeeping, staff in their own clothes)
-//        works there and is not a walk-in.
+//        works there and is not a walk-in;
+//      - the billing counter: when a bill is made, the person on the customer side of the counter is a
+//        customer, so the same person in the doorway photos before it is counted for sure.
 // The result goes into cctv_events.ai in the same shape the walk-in count (lib/walkins.ts) reads.
 
 import { mkdir, stat, writeFile } from "node:fs/promises";
@@ -21,6 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { decodeJpeg, decodePersons, iou, look, preprocess, similarity, INPUT, type Box } from "@/lib/vision-core";
+import { COUNTER_CAMERAS, counterChannel } from "@/lib/counter-cameras";
 
 type Ort = typeof import("onnxruntime-node");
 type Session = import("onnxruntime-node").InferenceSession;
@@ -73,6 +76,8 @@ export type ServerPerson = {
   vec: number[];
   /** Dressed in black (staff uniform or burqa / abaya): decided by the attendance punches, not by looks. */
   dark?: boolean;
+  /** Confirmed by a bill at the counter: always a customer (the other checks don't change it). */
+  confirmed?: boolean;
   // Shape the Walk-in photos page shows ("What the AI saw").
   clothes: string;
   staff: boolean;
@@ -117,7 +122,7 @@ async function detect(photo: Uint8Array) {
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const toBox = (b: [number, number, number, number]): Box => ({ x1: b[0], y1: b[1], x2: b[2], y2: b[3], score: 1 });
 
-type Row = { id: number; store: string; channel: number | null; event_at: string; photo_path: string; ai?: { persons?: ServerPerson[]; engine?: string } | null };
+type Row = { id: number; store: string; channel: number | null; event_at: string; photo_path: string; ai?: { persons?: ServerPerson[]; engine?: string; kind?: string } | null };
 
 /** Boxes of the recent checked photos of this camera (to find what never moves: mannequins). */
 async function recentBoxes(store: string, channel: number | null, before: string) {
@@ -133,7 +138,7 @@ async function recentBoxes(store: string, channel: number | null, before: string
   if (channel !== null) q = q.eq("channel", channel);
   const { data } = await q;
   return ((data ?? []) as { ai: Row["ai"] }[])
-    .filter((r) => r.ai?.engine === "server")
+    .filter((r) => r.ai?.engine === "server" && r.ai.kind !== "counter")
     .map((r) => (r.ai?.persons ?? []).map((p) => toBox(p.box)));
 }
 
@@ -149,6 +154,7 @@ async function recentCustomers(store: string, before: string) {
     .limit(300);
   const out: { vec: number[]; at: number; dark: boolean }[] = [];
   for (const r of (data ?? []) as { event_at: string; ai: Row["ai"] }[])
+    if (r.ai?.kind !== "counter")
     for (const p of r.ai?.persons ?? []) if (p.role === "customer" && p.door !== false && !p.already && p.vec) out.push({ vec: p.vec, at: Date.parse(r.event_at), dark: isDark(p) });
   return out;
 }
@@ -241,6 +247,32 @@ export async function checkPhoto(row: Row, photo: Uint8Array) {
   return summarise(persons);
 }
 
+/** Check one billing-counter photo: who stands on the customer side (their looks, for the bills). */
+export async function checkCounterPhoto(row: Row, photo: Uint8Array) {
+  const cam = COUNTER_CAMERAS[row.store];
+  const { img, boxes } = await detect(photo);
+  const persons: ServerPerson[] = boxes.map((b) => {
+    const l = look(img, b);
+    const cx = (b.x1 + b.x2) / 2 / img.width;
+    const feet = b.y2 / img.height;
+    const z = cam?.zone;
+    const front = !!z && cx >= z.x1 && cx <= z.x2 && feet >= z.y1 && feet <= z.y2;
+    const why = front ? "at the counter, customer side" : "behind the counter / elsewhere";
+    return {
+      box: [Math.round(b.x1), Math.round(b.y1), Math.round(b.x2), Math.round(b.y2)] as [number, number, number, number],
+      role: front ? ("customer" as const) : ("staff" as const),
+      why,
+      door: false,
+      vec: l.vec.map(r3),
+      dark: l.torso.dark >= 0.5,
+      clothes: why,
+      staff: !front,
+      moving: "counter",
+    };
+  });
+  return { engine: "server" as const, kind: "counter" as const, model: MODEL, people: 0, staff: 0, customers: 0, groups: 0, persons };
+}
+
 /** Counts of one photo from its people. */
 function summarise(persons: ServerPerson[]) {
   const fresh = persons.filter((p) => p.role === "customer" && p.door && !p.already);
@@ -297,7 +329,10 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
     .not("ai_at", "is", null)
     .order("event_at")
     .limit(2000);
-  const rows = ((data ?? []) as { id: number; event_at: string; ai: (ReturnType<typeof summarise> & { engine?: string }) | null }[]).filter((r) => r.ai?.engine === "server" && r.ai.persons);
+  type DayRow = { id: number; event_at: string; ai: (ReturnType<typeof summarise> & { engine?: string; kind?: string }) | null };
+  const fetched = ((data ?? []) as DayRow[]).filter((r) => r.ai?.engine === "server" && r.ai.persons);
+  const rows = fetched.filter((r) => r.ai!.kind !== "counter");
+  const counterRows = fetched.filter((r) => r.ai!.kind === "counter");
   const all: { row: number; t: number; p: ServerPerson }[] = [];
   rows.forEach((r, row) => {
     for (const p of r.ai!.persons) if (p.role !== "static" && p.vec?.length) all.push({ row, t: Date.parse(r.event_at), p });
@@ -335,7 +370,7 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
   };
   const changed = new Set<number>();
   for (const o of all) {
-    if (o.p.role !== "customer") continue;
+    if (o.p.role !== "customer" || o.p.confirmed) continue;
     if (isDark(o.p)) {
       // Black clothes: staff only when a staff punch matches, or the store was not open yet.
       const reason = o.p.door && known.punchedAt(o.t);
@@ -357,6 +392,34 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
     o.p.new = false;
     changed.add(o.row);
   }
+  // Confirmed by the bills: the customer at the counter when a bill was made came in through the door
+  // before it. That doorway person is a customer, whatever the other checks said.
+  for (const c of await billBuyers(store, day, counterRows)) {
+    const before = all.filter((o) => o.p.door && o.t <= c.bill && o.t >= c.bill - (c.dark ? 60 : 120) * 60_000 && isDark(o.p) === c.dark);
+    let pick: (typeof all)[number] | null = null;
+    if (c.dark) {
+      // Everyone in black looks alike: the latest person in black who came in before the bill and isn't counted.
+      pick = [...before].reverse().find((o) => o.p.role !== "customer" && !o.p.confirmed) ?? null;
+    } else {
+      let best = 0.93;
+      for (const o of before) {
+        const s = similarity(o.p.vec, c.vec);
+        if (s >= best) {
+          best = s;
+          pick = o;
+        }
+      }
+    }
+    if (!pick || pick.p.confirmed) continue;
+    pick.p.confirmed = true;
+    if (pick.p.role !== "customer") {
+      pick.p.role = "customer";
+      pick.p.staff = false;
+      pick.p.new = !pick.p.already;
+    }
+    pick.p.why = pick.p.clothes = `bought at the counter (bill at ${new Date(c.bill + 330 * 60_000).toISOString().slice(11, 16)}) — customer`;
+    changed.add(pick.row);
+  }
   g.__svRegulars ??= new Map();
   if (day === istDay(Date.now())) g.__svRegulars.set(store, { day, at: Date.now(), vecs: regulars });
   for (const row of changed) {
@@ -365,6 +428,39 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
     await supabaseAdmin.from("cctv_events").update({ ai }).eq("id", r.id);
   }
   return changed.size;
+}
+
+/**
+ * The customers seen at the billing counter when each bill of the day was made (one look per bill):
+ * the person on the customer side in the counter photo nearest to the bill time (up to 3 minutes before
+ * or 1 minute after).
+ */
+async function billBuyers(store: string, day: string, counterRows: { event_at: string; ai: { persons: ServerPerson[] } | null }[]) {
+  const out: { bill: number; vec: number[]; dark: boolean }[] = [];
+  if (!counterRows.length) return out;
+  const { data } = await supabaseAdmin
+    .from("sales_invoices")
+    .select("billed_at, status")
+    .ilike("store", store)
+    .eq("invoice_date", day)
+    .not("billed_at", "is", null)
+    .limit(2000);
+  for (const b of (data ?? []) as { billed_at: string; status: string | null }[]) {
+    if (/void|draft/i.test(b.status ?? "")) continue;
+    const bill = Date.parse(b.billed_at);
+    let best: { d: number; p: ServerPerson } | null = null;
+    for (const r of counterRows) {
+      const t = Date.parse(r.event_at);
+      if (t < bill - 3 * 60_000 || t > bill + 60_000) continue;
+      for (const p of r.ai?.persons ?? []) {
+        if (p.role !== "customer" || !p.vec?.length) continue;
+        const d = Math.abs(t - bill);
+        if (!best || d < best.d) best = { d, p };
+      }
+    }
+    if (best) out.push({ bill, vec: best.p.vec, dark: isDark(best.p) });
+  }
+  return out;
 }
 
 /**
@@ -384,7 +480,7 @@ async function staffOfDay(store: string, day: string, rows: { event_at: string; 
         return t >= from && t <= to;
       })
       // Not people in black: their look matches every black uniform and every burqa (handled by punch time).
-      .flatMap((r) => (r.ai?.persons ?? []).filter((p) => p.role !== "static" && p.door && p.vec?.length && !isDark(p)));
+      .flatMap((r) => (r.ai?.persons ?? []).filter((p) => p.role !== "static" && p.door && p.vec?.length && !isDark(p) && !p.confirmed));
   try {
     const { deviceStores, loadOpenClose } = await import("@/lib/store-open-close");
     const devices = Object.entries(await deviceStores())
@@ -474,6 +570,21 @@ export async function serverVisionTick(): Promise<string> {
       .order("event_at")
       .limit(PER_TICK);
     const rows = (data ?? []) as Row[];
+    // Billing-counter photos (customers at the counter when a bill is made).
+    for (const store of Object.keys(COUNTER_CAMERAS)) {
+      if (rows.length >= PER_TICK) break;
+      const { data: cr } = await supabaseAdmin
+        .from("cctv_events")
+        .select("id, store, channel, event_at, photo_path")
+        .eq("store", store)
+        .eq("channel", counterChannel(store)!)
+        .is("ai_at", null)
+        .not("photo_path", "is", null)
+        .gte("event_at", new Date(Date.now() - BACK_DAYS * 86_400_000).toISOString())
+        .order("event_at")
+        .limit(PER_TICK - rows.length);
+      rows.push(...((cr ?? []) as Row[]));
+    }
     // Learn from today's photos every 10 minutes (and correct earlier photos).
     let fixed = 0;
     for (const store of [...new Set(links.map((l) => l.store))]) {
@@ -487,7 +598,8 @@ export async function serverVisionTick(): Promise<string> {
     const earlierDays = new Set<string>();
     for (const r of rows) {
       const link = links.find((l) => l.store === r.store);
-      if (!link || (link.channels.length && r.channel !== null && !link.channels.includes(r.channel))) {
+      const isCounter = r.channel !== null && r.channel === counterChannel(r.store);
+      if (!link || (!isCounter && link.channels.length && r.channel !== null && !link.channels.includes(r.channel))) {
         await supabaseAdmin.from("cctv_events").update({ ai_at: new Date().toISOString(), ai: { skipped: true } }).eq("id", r.id);
         continue;
       }
@@ -497,7 +609,8 @@ export async function serverVisionTick(): Promise<string> {
         continue;
       }
       try {
-        const ai = await checkPhoto(r, new Uint8Array(await blob.arrayBuffer()));
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const ai = isCounter ? await checkCounterPhoto(r, bytes) : await checkPhoto(r, bytes);
         await supabaseAdmin.from("cctv_events").update({ ai_at: new Date().toISOString(), ai }).eq("id", r.id);
         g.__svError = null;
         done++;

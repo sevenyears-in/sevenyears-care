@@ -221,6 +221,7 @@ export function WalkinCounter({
               <b className="text-black">{camera.walkins}</b>
             )}{" "}
             walk-ins ({camera.people} customer(s) came in){camera.statusNote ? ` — ${camera.statusNote}` : ""}
+            {camera.valid !== false && bills > camera.walkins ? ` — fewer than bills (${bills}): the camera missed some customers` : ""}
           </p>
         )}
         {pending.length > 0 && (

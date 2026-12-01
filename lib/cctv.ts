@@ -13,6 +13,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { istNow } from "@/lib/business-day";
+import { counterChannel } from "@/lib/counter-cameras";
 
 export const CCTV_BUCKET = "cctv-photos";
 const SETTINGS_KEY = "cctv";
@@ -245,7 +246,7 @@ export async function saveEvents(link: CctvLink, body: unknown, photo: Blob | nu
   for (const m of messages.slice(0, 20)) {
     const channel = num(pick(m, ["channel", "cameranumber", "camera", "chn"]));
     // Only the punching-machine cameras, once they are chosen.
-    if (link.channels.length && channel !== null && !link.channels.includes(channel)) continue;
+    if (link.channels.length && channel !== null && !link.channels.includes(channel) && channel !== counterChannel(link.store)) continue;
     const timeRaw = pick(m, ["localtime", "datetime", "eventtime", "time", "timestamp"]);
     const t = nvrTime(timeRaw);
     // The time it HAPPENED (recorder clock). A recorder that was offline sends its kept events later:
@@ -258,7 +259,9 @@ export async function saveEvents(link: CctvLink, body: unknown, photo: Blob | nu
     const codes = subCodes(m);
     if (codes.length && codes.every((c) => c === 102)) continue;
     const doorway = watch.walkinCode > 0 && codes.includes(watch.walkinCode);
-    if (!doorway && !inKeepWindow(at)) continue;
+    // The billing-counter camera: kept all day (a customer at the counter when a bill is made).
+    const counter = channel !== null && channel === counterChannel(link.store);
+    if (!doorway && !counter && !inKeepWindow(at)) continue;
     rows.push({
       store: link.store,
       link_id: link.id,

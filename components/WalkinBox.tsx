@@ -80,6 +80,9 @@ export function WalkinBox({
             {camera.pending ? ` · ${camera.pending} to review` : ""}
           </p>
           {camera.statusNote && <p className={`max-w-xs text-xs ${camera.valid === false ? "text-amber-700" : "text-black/50"}`}>{camera.statusNote}</p>}
+          {camera.valid !== false && bills > camera.walkins && (
+            <p className="max-w-xs text-xs font-semibold text-amber-700">Fewer walk-ins than bills ({bills}): the camera missed some customers.</p>
+          )}
           {photosHref && (
             <Link href={photosHref} className="text-xs font-bold text-[#8883d7] hover:underline">
               See the photos →
