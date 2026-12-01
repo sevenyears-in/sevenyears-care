@@ -734,6 +734,18 @@ async function buildMonthReport(month: string): Promise<MonthReport> {
   const storeNames = new Set<string>();
   for (const s of Object.keys(settings.storeTargets)) storeNames.add(s.toUpperCase());
   for (const b of invoices) if (b.store) storeNames.add(b.store);
+  // Also a store with a target this month, or with staff working there, before its first bill of the month
+  // (e.g. on the 1st, before that store's bills have come in from Zoho).
+  for (const st of targets.stores.keys()) storeNames.add(st);
+  {
+    const homes = [...new Set(staff.map((s) => (s.group !== "none" ? homeStore(s)?.toUpperCase() : null)).filter((h): h is string => !!h && !storeNames.has(h)))];
+    if (homes.length) {
+      // Only stores that bill in Zoho (a store with no bills at all is not a sales store yet).
+      const { storeOpenedOn } = await import("@/lib/daily-sales");
+      const opened = await storeOpenedOn(homes).catch(() => new Map<string, string | null>());
+      for (const h of homes) if (opened.get(h)) storeNames.add(h);
+    }
+  }
   for (const s of [...storeNames]) if (excluded.has(s) || s === CORPORATE_OFFICE) storeNames.delete(s);
 
   const stores: StoreReport[] = [];
