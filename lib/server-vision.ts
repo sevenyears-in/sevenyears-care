@@ -256,7 +256,8 @@ export async function checkCounterPhoto(row: Row, photo: Uint8Array) {
     const cx = (b.x1 + b.x2) / 2 / img.width;
     const feet = b.y2 / img.height;
     const z = cam?.zone;
-    const front = !!z && cx >= z.x1 && cx <= z.x2 && feet >= z.y1 && feet <= z.y2;
+    const slantOk = !cam?.slant || cx >= cam.slant[0] + (cam.slant[1] - cam.slant[0]) * feet;
+    const front = !!z && slantOk && cx >= z.x1 && cx <= z.x2 && feet >= z.y1 && feet <= z.y2;
     const why = front ? "at the counter, customer side" : "behind the counter / elsewhere";
     return {
       box: [Math.round(b.x1), Math.round(b.y1), Math.round(b.x2), Math.round(b.y2)] as [number, number, number, number],
@@ -432,7 +433,7 @@ export async function relearnDay(store: string, day = istDay(Date.now())) {
 
 /**
  * The customers seen at the billing counter when each bill of the day was made (one look per bill):
- * the person on the customer side in the counter photo nearest to the bill time (up to 3 minutes before
+ * the person on the customer side in the counter photo nearest to the bill time (up to 8 minutes before
  * or 1 minute after).
  */
 async function billBuyers(store: string, day: string, counterRows: { event_at: string; ai: { persons: ServerPerson[] } | null }[]) {
@@ -451,7 +452,7 @@ async function billBuyers(store: string, day: string, counterRows: { event_at: s
     let best: { d: number; p: ServerPerson } | null = null;
     for (const r of counterRows) {
       const t = Date.parse(r.event_at);
-      if (t < bill - 3 * 60_000 || t > bill + 60_000) continue;
+      if (t < bill - 8 * 60_000 || t > bill + 60_000) continue;
       for (const p of r.ai?.persons ?? []) {
         if (p.role !== "customer" || !p.vec?.length) continue;
         const d = Math.abs(t - bill);
