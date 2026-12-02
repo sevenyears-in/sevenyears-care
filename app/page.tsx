@@ -62,7 +62,7 @@ export default function HomePage() {
               Seven Years Care
             </div>
 
-            <h1 className="mt-6 max-w-2xl text-[length:calc(2.25rem+1.333px)] font-bold leading-tight tracking-tight sm:text-[length:calc(3.375rem+1.333px)]">
+            <h1 className="sy-hero-title mt-6 max-w-2xl font-bold">
               Something not right? <span className="text-[#ff5e79]">We&apos;re here to help.</span>
             </h1>
 

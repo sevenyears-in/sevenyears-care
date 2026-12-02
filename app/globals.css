@@ -69,6 +69,19 @@ body {
   filter: brightness(1.08);
 }
 
+/* Home heading: exactly the same size rules as the sevenyears.in homepage heading
+   ("Their world starts here."), so the two match on every screen width. */
+.sy-hero-title {
+  font-size: calc(32.55px + 1.333px);
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+@media (min-width: 781px) {
+  .sy-hero-title {
+    font-size: calc(min(clamp(42px, 5.5vw, 76px), 15px + 0.65 * (clamp(42px, 5.5vw, 76px) - 15px)) + 1.333px);
+  }
+}
+
 ::selection {
   background: rgba(255, 94, 121, 0.22);
 }
