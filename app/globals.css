@@ -31,6 +31,29 @@ body {
   --text-5xl: 3.375rem;
 }
 
+/* Header menu links: same as sevenyears.in — teal text, and a purple-to-pink
+   line that slides in underneath on hover. */
+.sy-nav-link {
+  position: relative;
+}
+.sy-nav-link::after {
+  content: "";
+  position: absolute;
+  left: 1rem;
+  right: 1rem;
+  bottom: 2px;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(110deg, #6055a8 0%, #8a6cf0 45%, #f26178 100%);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.25s ease;
+}
+.sy-nav-link:hover::after,
+.sy-nav-link:focus-visible::after {
+  transform: scaleX(1);
+}
+
 ::selection {
   background: rgba(255, 94, 121, 0.22);
 }

@@ -35,7 +35,7 @@ export function SiteHeader() {
               key={link.href}
               href={link.href}
               style={{ "--c": NAV_COLOURS[i % 4] } as CSSProperties}
-              className="rounded-full px-4 py-2 text-[14px] font-semibold text-black/60 transition hover:bg-[color-mix(in_srgb,var(--c)_12%,transparent)] hover:text-[var(--c)]"
+              className="sy-nav-link rounded-full px-4 py-2 text-[14px] font-semibold text-[#007f8c] transition"
             >
               {link.label}
             </Link>
@@ -51,7 +51,7 @@ export function SiteHeader() {
             key={link.href}
             href={link.href}
             style={{ "--c": NAV_COLOURS[i % 4] } as CSSProperties}
-            className="whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--c)_10%,white)] px-4 py-1.5 text-xs font-semibold text-[var(--c)] ring-1 ring-[color-mix(in_srgb,var(--c)_25%,transparent)]"
+            className="whitespace-nowrap rounded-full bg-[#007f8c]/10 px-4 py-1.5 text-xs font-semibold text-[#007f8c] ring-1 ring-[#007f8c]/25"
           >
             {link.label}
           </Link>
