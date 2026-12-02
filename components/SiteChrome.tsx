@@ -86,7 +86,15 @@ export function SiteFooter() {
       </div>
       <div className="border-t border-white/10">
         <p className="mx-auto max-w-7xl px-5 py-4 text-xs text-white/40 sm:px-8">
-          © {new Date().getFullYear()} Seven Years. All rights reserved.
+          © {new Date().getFullYear()} Seven Years. All rights reserved. | Designed &amp; Developed by{" "}
+          <a
+            href="https://beehivehrsolutions.in/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-white/60 underline-offset-2 hover:text-white hover:underline"
+          >
+            Beehive HR Solutions
+          </a>
         </p>
       </div>
     </footer>
