@@ -21,6 +21,16 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Customer pages (they carry the .sy-public-site header): text sizes matched to
+   sevenyears.in — main heading 54px, section headings 35px, descriptions 15px,
+   small notes 13px; the menu stays 14px. The staff app is not affected. */
+:root:has(header.sy-public-site) {
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text-3xl: 2.1875rem;
+  --text-5xl: 3.375rem;
+}
+
 ::selection {
   background: rgba(255, 94, 121, 0.22);
 }
