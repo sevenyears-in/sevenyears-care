@@ -63,7 +63,7 @@ export type OpenClose = {
   closeApproval: string | null;
 };
 
-const g = globalThis as unknown as { __syOpenCloseBusy?: boolean };
+const g = globalThis as unknown as { __syOpenCloseBusy?: boolean; __syOpenCloseSweepAt?: number };
 
 const dayStartUtc = (day: string) => Date.parse(`${day}T00:00:00Z`) - 5.5 * 3_600_000;
 const shiftDay = (day: string, add: number) => new Date(Date.parse(`${day}T00:00:00Z`) + add * 86_400_000).toISOString().slice(0, 10);
@@ -465,9 +465,11 @@ export async function openCloseTick(at = new Date()): Promise<string> {
   try {
     const now = istNow(at);
     // Yesterday too (its closing may still be waiting, e.g. when the office PC or this job was late), and
-    // every half hour the last week's days that still have no closing.
+    // every half hour (and right after a restart) the last week's days that still have no closing.
+    // Timed by the clock, not "minute 30", because the every-minute jobs drift and could skip it.
     const days = [shiftDay(now.date, -1), now.date];
-    if (now.minutes % 30 === 0) {
+    if (!g.__syOpenCloseSweepAt || at.getTime() - g.__syOpenCloseSweepAt >= 30 * 60_000) {
+      g.__syOpenCloseSweepAt = at.getTime();
       const { data: open } = await supabaseAdmin.from("store_open_close").select("day").is("closed_at", null).gte("day", shiftDay(now.date, -7)).lt("day", shiftDay(now.date, -1));
       for (const r of (open ?? []) as { day: string }[]) if (!days.includes(r.day)) days.unshift(r.day);
     }

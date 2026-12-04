@@ -32,6 +32,10 @@ export async function nightTick(): Promise<string> {
 
 /** Daytime jobs every minute: sales update alerts (at the alert times) and end-of-day reports (after closing). */
 async function dayTick() {
+  // Store opening / closing first, so slower jobs (Zoho, photos) never hold it up.
+  const { openCloseTick } = await import("@/lib/store-open-close");
+  const oc = await openCloseTick().catch((e) => `open/close error: ${e instanceof Error ? e.message : e}`);
+  if (!/nothing due|already running|no store devices/.test(oc)) console.log("Store open/close:", oc);
   const { alertTick } = await import("@/lib/sales-alerts");
   const { eodTick } = await import("@/lib/eod-report");
   const a = await alertTick().catch((e) => `alerts error: ${e instanceof Error ? e.message : e}`);
@@ -39,9 +43,6 @@ async function dayTick() {
   const { stockAlertTick } = await import("@/lib/stock-alerts");
   const st = await stockAlertTick().catch((e) => `stock alert error: ${e instanceof Error ? e.message : e}`);
   if (!/off|no slot due|already/.test(st)) console.log("Stock alert:", st);
-  const { openCloseTick } = await import("@/lib/store-open-close");
-  const oc = await openCloseTick().catch((e) => `open/close error: ${e instanceof Error ? e.message : e}`);
-  if (!/nothing due|already running|no store devices/.test(oc)) console.log("Store open/close:", oc);
   // CCTV photos: keep the ones at opening / closing punches, delete the rest after a few days (hourly).
   const { cctvCleanupTick } = await import("@/lib/cctv");
   const { punchMoments } = await import("@/lib/store-open-close");
