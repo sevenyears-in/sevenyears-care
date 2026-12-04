@@ -242,13 +242,22 @@ export async function saveEvents(link: CctvLink, body: unknown, photo: Blob | nu
   const messages = (Array.isArray(b.messages) ? b.messages : Array.isArray(b.message) ? b.message : [b]).filter((m) => m && typeof m === "object") as Obj[];
   const received = Date.now();
   const { watch } = await loadCctv();
-  // Camera count (trial) off: doorway and billing-counter photos are kept only around opening / closing.
+  // Camera count (trial) off: doorway photos are kept only around opening / closing.
   const countOn = await import("@/lib/camera-ai").then((m) => m.loadAiSettings()).then((s) => s.on).catch(() => false);
   const rows: Record<string, unknown>[] = [];
+  let counterSent = false;
   for (const m of messages.slice(0, 20)) {
     const channel = num(pick(m, ["channel", "cameranumber", "camera", "chn"]));
+    // The billing-counter camera (camera count on): its photo is checked in the server's memory only —
+    // never uploaded or saved in the database.
+    if (countOn && photo && !counterSent && channel !== null && channel === counterChannel(link.store)) {
+      counterSent = true;
+      const t0 = nvrTime(pick(m, ["localtime", "datetime", "eventtime", "time", "timestamp"]));
+      const at0 = t0 !== null && Math.abs(t0 - received) <= CLOCK_TOLERANCE_MIN * 60_000 ? t0 : received;
+      void import("@/lib/server-vision").then((sv) => sv.counterPhotoInMemory(link.store, at0, photo)).catch(() => {});
+    }
     // Only the punching-machine cameras, once they are chosen.
-    if (link.channels.length && channel !== null && !link.channels.includes(channel) && !(countOn && channel === counterChannel(link.store))) continue;
+    if (link.channels.length && channel !== null && !link.channels.includes(channel)) continue;
     const timeRaw = pick(m, ["localtime", "datetime", "eventtime", "time", "timestamp"]);
     const t = nvrTime(timeRaw);
     // The time it HAPPENED (recorder clock). A recorder that was offline sends its kept events later:
@@ -261,9 +270,7 @@ export async function saveEvents(link: CctvLink, body: unknown, photo: Blob | nu
     const codes = subCodes(m);
     if (codes.length && codes.every((c) => c === 102)) continue;
     const doorway = countOn && watch.walkinCode > 0 && codes.includes(watch.walkinCode);
-    // The billing-counter camera: kept all day (a customer at the counter when a bill is made).
-    const counter = countOn && channel !== null && channel === counterChannel(link.store);
-    if (!doorway && !counter && !inKeepWindow(at)) continue;
+    if (!doorway && !inKeepWindow(at)) continue;
     rows.push({
       store: link.store,
       link_id: link.id,

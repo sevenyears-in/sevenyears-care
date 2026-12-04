@@ -66,6 +66,9 @@ const g = globalThis as unknown as {
   /** Checked photos of a store-day, kept in memory (store|day → rows), so each photo check doesn't read
    *  hundreds of rows from the database again (that used up the free plan's data transfer). */
   __svDays?: Map<string, { rows: Map<number, DayRow>; maxAiAt: string; checkedAt: number }>;
+  __svCounter?: Map<string, { event_at: string; ai: { persons: ServerPerson[] } }[]>;
+  __svCounterBusy?: boolean;
+  __svCounterLast?: Map<string, number>;
 };
 
 type DayRow = { id: number; channel: number | null; event_at: string; ai_at: string | null; ai: { persons: ServerPerson[]; engine?: string; kind?: string; [k: string]: unknown } | null };
@@ -365,7 +368,7 @@ function istDay(at: string | number) {
 export async function relearnDay(store: string, day = istDay(Date.now())) {
   const fetched = (await dayRows(store, day)).filter((r) => r.ai?.engine === "server" && r.ai.persons).sort((a, b) => (a.event_at < b.event_at ? -1 : 1));
   const rows = fetched.filter((r) => r.ai!.kind !== "counter");
-  const counterRows = fetched.filter((r) => r.ai!.kind === "counter");
+  const counterRows = [...fetched.filter((r) => r.ai!.kind === "counter"), ...(g.__svCounter?.get(`${store}|${day}`) ?? [])];
   const all: { row: number; t: number; p: ServerPerson }[] = [];
   rows.forEach((r, row) => {
     for (const p of r.ai!.persons) if (p.role !== "static" && p.vec?.length) all.push({ row, t: Date.parse(r.event_at), p });
@@ -587,6 +590,36 @@ export async function serverVisionOn() {
 }
 
 /** Every minute: checks the next unchecked doorway photos, oldest first, store by store. */
+/**
+ * A billing-counter photo (camera count on), checked straight away and kept in the server's memory only:
+ * the photo is never uploaded and nothing is written to the database. Only the customer-side people's
+ * looks are kept, for matching the day's bills. At most one photo per store every 20 seconds, one at a
+ * time, so the counter camera can never slow the website down.
+ */
+export async function counterPhotoInMemory(store: string, at: number, photo: Blob) {
+  if (!COUNTER_CAMERAS[store] || g.__svCounterBusy) return;
+  g.__svCounterLast ??= new Map();
+  if (Date.now() - (g.__svCounterLast.get(store) ?? 0) < 20_000) return;
+  g.__svCounterLast.set(store, Date.now());
+  g.__svCounterBusy = true;
+  try {
+    const event_at = new Date(at).toISOString();
+    const ai = await checkCounterPhoto({ id: 0, store, channel: counterChannel(store), event_at, photo_path: "" }, new Uint8Array(await photo.arrayBuffer()));
+    const persons = ai.persons.filter((p) => p.role === "customer");
+    if (!persons.length) return;
+    g.__svCounter ??= new Map();
+    const day = istDay(at);
+    const key = `${store}|${day}`;
+    const list = g.__svCounter.get(key) ?? [];
+    list.push({ event_at, ai: { persons } });
+    if (list.length > 3000) list.splice(0, list.length - 3000);
+    g.__svCounter.set(key, list);
+    for (const k of [...g.__svCounter.keys()]) if (k.split("|")[1] < istDay(Date.now() - 86_400_000)) g.__svCounter.delete(k);
+  } finally {
+    g.__svCounterBusy = false;
+  }
+}
+
 export async function serverVisionTick(): Promise<string> {
   if (g.__svBusy) return "";
   const { paidAiAllowed } = await import("@/lib/camera-ai");
@@ -606,21 +639,6 @@ export async function serverVisionTick(): Promise<string> {
       .order("event_at")
       .limit(PER_TICK);
     const rows = (data ?? []) as Row[];
-    // Billing-counter photos (customers at the counter when a bill is made).
-    for (const store of Object.keys(COUNTER_CAMERAS)) {
-      if (rows.length >= PER_TICK) break;
-      const { data: cr } = await supabaseAdmin
-        .from("cctv_events")
-        .select("id, store, channel, event_at, photo_path")
-        .eq("store", store)
-        .eq("channel", counterChannel(store)!)
-        .is("ai_at", null)
-        .not("photo_path", "is", null)
-        .gte("event_at", new Date(Date.now() - BACK_DAYS * 86_400_000).toISOString())
-        .order("event_at")
-        .limit(PER_TICK - rows.length);
-      rows.push(...((cr ?? []) as Row[]));
-    }
     // Learn from today's photos every 10 minutes (and correct earlier photos).
     let fixed = 0;
     for (const store of [...new Set(links.map((l) => l.store))]) {

@@ -48,14 +48,21 @@ export function cleanAi(v: unknown): CameraAiSettings {
   };
 }
 
+// Kept in memory for a minute: every camera event asks "is the count on?", and that must not be a
+// database read each time.
+let aiCache: { at: number; value: CameraAiSettings } | null = null;
+
 export async function loadAiSettings(): Promise<CameraAiSettings> {
+  if (aiCache && Date.now() - aiCache.at < 60_000) return aiCache.value;
   const { data } = await supabaseAdmin.from("app_settings").select("value").eq("key", KEY).maybeSingle();
-  return cleanAi(data?.value);
+  aiCache = { at: Date.now(), value: cleanAi(data?.value) };
+  return aiCache.value;
 }
 
 export async function saveAiSettings(s: CameraAiSettings) {
   const { error } = await supabaseAdmin.from("app_settings").upsert({ key: KEY, value: cleanAi(s), updated_at: new Date().toISOString() });
   if (error) throw error;
+  aiCache = { at: Date.now(), value: cleanAi(s) };
 }
 
 /**
