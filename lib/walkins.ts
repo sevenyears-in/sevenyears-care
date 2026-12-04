@@ -128,6 +128,12 @@ export async function cameraWalkins(store: string, day: string): Promise<CameraC
   }
   const link = links.find((l) => l.store === store);
   if (!link || !link.channels.length || !watch.walkinCode) return null;
+  // Camera count (trial) switched off in Settings → Camera AI: no camera count anywhere.
+  {
+    const { paidAiAllowed } = await import("@/lib/camera-ai");
+    const { serverVisionOn } = await import("@/lib/server-vision");
+    if (!paidAiAllowed() && !(await serverVisionOn().catch(() => false))) return null;
+  }
   const from = new Date(Date.parse(`${day}T00:00:00+05:30`)).toISOString();
   const to = new Date(Date.parse(`${day}T00:00:00+05:30`) + 86_400_000).toISOString();
   const { data } = await supabaseAdmin

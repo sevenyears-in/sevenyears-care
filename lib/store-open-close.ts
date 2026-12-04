@@ -464,8 +464,13 @@ export async function openCloseTick(at = new Date()): Promise<string> {
   g.__syOpenCloseBusy = true;
   try {
     const now = istNow(at);
-    // Just after midnight, yesterday's closing may still be waiting.
-    const days = now.minutes < 120 ? [shiftDay(now.date, -1), now.date] : [now.date];
+    // Yesterday too (its closing may still be waiting, e.g. when the office PC or this job was late), and
+    // every half hour the last week's days that still have no closing.
+    const days = [shiftDay(now.date, -1), now.date];
+    if (now.minutes % 30 === 0) {
+      const { data: open } = await supabaseAdmin.from("store_open_close").select("day").is("closed_at", null).gte("day", shiftDay(now.date, -7)).lt("day", shiftDay(now.date, -1));
+      for (const r of (open ?? []) as { day: string }[]) if (!days.includes(r.day)) days.unshift(r.day);
+    }
     const devices = await deviceStores();
     if (!Object.keys(devices).length) return "no store devices yet";
     const [settings, att] = await Promise.all([loadPerformanceSettings(), attendanceSettings()]);
@@ -550,7 +555,9 @@ export async function openCloseTick(at = new Date()): Promise<string> {
         const quiet = at.getTime() - lastMs >= QUIET_MIN * 60_000;
         const closerPunched = lastMs >= closeTime - CLOSERS_FROM_MIN * 60_000;
         const closedEarly = at.getTime() >= closeTime + EARLY_CLOSE_WAIT_MIN * 60_000;
-        if (at.getTime() < closeTime || !quiet || !syncFresh || !(closerPunched || closedEarly)) {
+        // A day that is over needs no fresh sync (its punches are in); today does.
+        const pastDay = day < now.date;
+        if (at.getTime() < closeTime || !quiet || !(syncFresh || pastDay) || !(closerPunched || closedEarly)) {
           if (row && !row.closed_notified_at && row.last_punch !== p.last) await supabaseAdmin.from("store_open_close").update({ last_punch: p.last, updated_at: at.toISOString() }).eq("day", day).eq("store", store);
           continue;
         }

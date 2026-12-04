@@ -242,11 +242,13 @@ export async function saveEvents(link: CctvLink, body: unknown, photo: Blob | nu
   const messages = (Array.isArray(b.messages) ? b.messages : Array.isArray(b.message) ? b.message : [b]).filter((m) => m && typeof m === "object") as Obj[];
   const received = Date.now();
   const { watch } = await loadCctv();
+  // Camera count (trial) off: doorway and billing-counter photos are kept only around opening / closing.
+  const countOn = await import("@/lib/camera-ai").then((m) => m.loadAiSettings()).then((s) => s.on).catch(() => false);
   const rows: Record<string, unknown>[] = [];
   for (const m of messages.slice(0, 20)) {
     const channel = num(pick(m, ["channel", "cameranumber", "camera", "chn"]));
     // Only the punching-machine cameras, once they are chosen.
-    if (link.channels.length && channel !== null && !link.channels.includes(channel) && channel !== counterChannel(link.store)) continue;
+    if (link.channels.length && channel !== null && !link.channels.includes(channel) && !(countOn && channel === counterChannel(link.store))) continue;
     const timeRaw = pick(m, ["localtime", "datetime", "eventtime", "time", "timestamp"]);
     const t = nvrTime(timeRaw);
     // The time it HAPPENED (recorder clock). A recorder that was offline sends its kept events later:
@@ -258,9 +260,9 @@ export async function saveEvents(link: CctvLink, body: unknown, photo: Blob | nu
     // around opening / closing; vehicles never.
     const codes = subCodes(m);
     if (codes.length && codes.every((c) => c === 102)) continue;
-    const doorway = watch.walkinCode > 0 && codes.includes(watch.walkinCode);
+    const doorway = countOn && watch.walkinCode > 0 && codes.includes(watch.walkinCode);
     // The billing-counter camera: kept all day (a customer at the counter when a bill is made).
-    const counter = channel !== null && channel === counterChannel(link.store);
+    const counter = countOn && channel !== null && channel === counterChannel(link.store);
     if (!doorway && !counter && !inKeepWindow(at)) continue;
     rows.push({
       store: link.store,
