@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { attendanceSettings, hashKey, LATEST_SYNC_SCRIPT, saveAttendanceSettings, saveMachineEmployees, wantMachineEmployees } from "@/lib/attendance";
+import { kickDayJobs } from "@/lib/night-jobs";
 
 // POST /api/attendance/push — called every 2 minutes by the sync script on the
 // office PC (eTimeTrackLite). Header "x-sync-key" must match the key created in
 // Settings → Attendance. Body: { punches: [{ id, code, time, device, direction }] }
 
 export async function POST(request: Request) {
+  kickDayJobs(); // store opening / closing check keeps running even if the timer stops
   const settings = await attendanceSettings();
   const key = request.headers.get("x-sync-key") ?? "";
   const ok =

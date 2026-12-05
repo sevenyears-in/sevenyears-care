@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { linkByKey, logCctvRequest, requestNote, saveEvents } from "@/lib/cctv";
+import { kickDayJobs } from "@/lib/night-jobs";
 
 // TP-Link VIGI NVR → Alarm Server (Settings → Event → Alarm Server on the NVR).
 // URL path: /api/cctv/vigi/<link key from Settings → Attendance → CCTV>.
@@ -93,6 +94,7 @@ async function readBody(request: Request): Promise<{ body: unknown; photo: Blob 
 }
 
 async function receive(request: Request, ctx: Ctx) {
+  kickDayJobs(); // store opening / closing check keeps running even if the timer stops
   const { key } = await ctx.params;
   const link = await linkByKey(key);
   const note = requestNote(request);

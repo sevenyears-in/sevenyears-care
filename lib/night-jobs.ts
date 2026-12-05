@@ -9,7 +9,7 @@ import { isStockReading, loadStockState, readStockFromZoho } from "@/lib/stock";
 import { zohoCallsToday } from "@/lib/zoho";
 import { todayISO } from "@/lib/helpers";
 
-const g = globalThis as unknown as { __syNightJobs?: boolean; __syNightBusy?: boolean };
+const g = globalThis as unknown as { __syNightJobs?: boolean; __syNightBusy?: boolean; __syKickAt?: number };
 
 /** One check (safe to call often). */
 export async function nightTick(): Promise<string> {
@@ -89,4 +89,27 @@ export function startNightJobs() {
   };
   const timer = setInterval(tick, 60_000);
   timer.unref?.();
+}
+
+/**
+ * Backup for the every-minute timer. Called by requests that keep coming in (punch sync from the office
+ * PC, camera events, staff with the app open, the scheduled job): starts the timer if it isn't running,
+ * and runs the store opening / closing check now if it hasn't finished in the last 2 minutes. At most
+ * once a minute; never slows the request (runs in the background).
+ */
+export function kickDayJobs() {
+  try {
+    startNightJobs();
+    if (g.__syKickAt && Date.now() - g.__syKickAt < 60_000) return;
+    g.__syKickAt = Date.now();
+    void import("@/lib/store-open-close")
+      .then(async (m) => {
+        if (!m.openCloseStale()) return;
+        const oc = await m.openCloseTick();
+        console.log("Store open/close (backup run):", oc);
+      })
+      .catch((e) => console.error("Store open/close backup run failed:", e));
+  } catch {
+    // never affects the request
+  }
 }

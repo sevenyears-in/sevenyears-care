@@ -63,7 +63,7 @@ export type OpenClose = {
   closeApproval: string | null;
 };
 
-const g = globalThis as unknown as { __syOpenCloseBusy?: boolean; __syOpenCloseSweepAt?: number };
+const g = globalThis as unknown as { __syOpenCloseBusy?: boolean; __syOpenCloseSweepAt?: number; __syOpenCloseStartedAt?: number; __syOpenCloseDoneAt?: number; __syOpenCloseRun?: number };
 
 const dayStartUtc = (day: string) => Date.parse(`${day}T00:00:00Z`) - 5.5 * 3_600_000;
 const shiftDay = (day: string, add: number) => new Date(Date.parse(`${day}T00:00:00Z`) + add * 86_400_000).toISOString().slice(0, 10);
@@ -459,9 +459,18 @@ type Row = {
   close_sop: Sop | null;
 };
 
+/** True when the opening / closing check hasn't finished in the last 2 minutes (timer stopped or stuck). */
+export function openCloseStale() {
+  return !g.__syOpenCloseDoneAt || Date.now() - g.__syOpenCloseDoneAt > 2 * 60_000;
+}
+
 export async function openCloseTick(at = new Date()): Promise<string> {
-  if (g.__syOpenCloseBusy) return "already running";
+  // A run that has been "busy" for 5 minutes is stuck: don't let it block every later check.
+  if (g.__syOpenCloseBusy && Date.now() - (g.__syOpenCloseStartedAt ?? 0) < 5 * 60_000) return "already running";
+  const run = (g.__syOpenCloseRun ?? 0) + 1;
+  g.__syOpenCloseRun = run;
   g.__syOpenCloseBusy = true;
+  g.__syOpenCloseStartedAt = Date.now();
   try {
     const now = istNow(at);
     // Yesterday too (its closing may still be waiting, e.g. when the office PC or this job was late), and
@@ -598,9 +607,10 @@ export async function openCloseTick(at = new Date()): Promise<string> {
       const filled = await fillPastSop(staff, devices, now.date).catch((e) => `fill error: ${e instanceof Error ? e.message : e}`);
       if (filled) notes.push(filled);
     }
+    g.__syOpenCloseDoneAt = Date.now();
     return notes.length ? notes.join("; ") : "nothing due";
   } finally {
-    g.__syOpenCloseBusy = false;
+    if (g.__syOpenCloseRun === run) g.__syOpenCloseBusy = false;
   }
 }
 
