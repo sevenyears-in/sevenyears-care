@@ -459,6 +459,17 @@ type Row = {
   close_sop: Sop | null;
 };
 
+/** A step that takes longer than `ms` is given up on (it can't hold up the opening / closing check). */
+function withinTime<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what} took longer than ${Math.round(ms / 1000)} s`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 /** True when the opening / closing check hasn't finished in the last 2 minutes (timer stopped or stuck). */
 export function openCloseStale() {
   return !g.__syOpenCloseDoneAt || Date.now() - g.__syOpenCloseDoneAt > 2 * 60_000;
@@ -599,12 +610,12 @@ export async function openCloseTick(at = new Date()): Promise<string> {
       }
     }
     // Entrance camera vs punches (first entry / last exit).
-    const cam = await cameraCheckTick(at, staff).catch((e) => `camera check error: ${e instanceof Error ? e.message : e}`);
+    const cam = await withinTime(cameraCheckTick(at, staff), 90_000, "camera check").catch((e) => `camera check error: ${e instanceof Error ? e.message : e}`);
     if (cam) notes.push(cam);
     // Earlier days recorded before the SOP check (or still missing who opened / closed): fill in
     // quietly, without notices. Every 10 minutes is enough.
     if (now.minutes % 10 === 0) {
-      const filled = await fillPastSop(staff, devices, now.date).catch((e) => `fill error: ${e instanceof Error ? e.message : e}`);
+      const filled = await withinTime(fillPastSop(staff, devices, now.date), 90_000, "fill").catch((e) => `fill error: ${e instanceof Error ? e.message : e}`);
       if (filled) notes.push(filled);
     }
     g.__syOpenCloseDoneAt = Date.now();
@@ -716,7 +727,9 @@ async function edgeEvent(store: string, channels: number[], fromMs: number, toMs
   // With a doorway line on the entrance camera, only real crossings of the line (inside the door)
   // count: people seen through the glass outside never cross it. Falls back to any detection when
   // the line has not been crossed in the window (camera without a line).
-  if (lineCode) {
+  // Only from the normal call (lineCode > 0): the line-only search (lineCode < 0) must never call back,
+  // or the two would call each other for ever when no crossing photo is found (5 Dec 2026).
+  if (lineCode > 0) {
     const viaLine = await edgeEvent(store, channels, fromMs, toMs, last, humansOnly, 0 - lineCode);
     if (viaLine) return viaLine;
   }
