@@ -57,6 +57,8 @@ export default async function AlertsPage() {
                 ? "/staff/performance"
               : /^Store (Opened|Closed( \(updated\))?) · /.test(a.title)
                 ? `/staff/performance/open-close?store=${encodeURIComponent(a.title.replace(/^.* · /, ""))}`
+              : /^⚠ Camera check · .+ (opening|closing)$/.test(a.title)
+                ? `/staff/performance/open-close?store=${encodeURIComponent(a.title.replace(/^⚠ Camera check · /, "").replace(/ (opening|closing)$/, ""))}`
               : a.ticket_id
               ? `/staff/${a.ticket_type === "service" ? "service" : "complaints"}/${a.ticket_id}`
               : /feedback/i.test(a.title)
