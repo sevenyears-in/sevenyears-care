@@ -348,7 +348,7 @@ async function eachOrg<T>(orgs: string[], fn: () => Promise<T>): Promise<{ org: 
   return out;
 }
 
-async function zohoGet(path: string, query: Record<string, string> = {}): Promise<ZohoJson> {
+async function zohoGet(path: string, query: Record<string, string> = {}, opts: { quietNotAllowed?: boolean } = {}): Promise<ZohoJson> {
   const config = await zohoConfig();
   await waitForSlot();
   const url = new URL(`${config.apiUrl}/inventory/v1/${path}`);
@@ -378,7 +378,8 @@ async function zohoGet(path: string, query: Record<string, string> = {}): Promis
   }
 
   if (!response.ok || (typeof data.code === "number" && data.code !== 0)) {
-    console.error(`Zoho GET ${path} failed:`, response.status, data);
+    // A lookup this connection is simply not allowed to use (code 57) is expected for some callers.
+    if (!(opts.quietNotAllowed && data.code === 57)) console.error(`Zoho GET ${path} failed:`, response.status, data);
     throw new ZohoError(`Zoho POS returned an error: ${data.message ?? response.status}`);
   }
 
@@ -628,6 +629,9 @@ export async function fetchZohoStores(): Promise<ZohoStore[]> {
   return [...unique.values()].sort((x, y) => x.name.localeCompare(y.name));
 }
 
+/** Store-list lookups Zoho answered "not authorized" to (per organisation), and when. */
+const notAllowedAt = new Map<string, number>();
+
 async function fetchZohoStoresOfOrg(): Promise<ZohoStore[]> {
   const attempts: { path: string; listKey: string; idKey: string; nameKey: string }[] = [
     { path: "locations", listKey: "locations", idKey: "location_id", nameKey: "location_name" },
@@ -636,9 +640,17 @@ async function fetchZohoStoresOfOrg(): Promise<ZohoStore[]> {
   ];
 
   const errors: string[] = [];
+  const org = orgScope.getStore() || "";
   for (const a of attempts) {
+    // This Zoho connection isn't allowed to read store locations (401 "not authorized"): skip the
+    // lookup for a day instead of failing (and using up Zoho calls) every time; bills give the names.
+    const key = `${org}|${a.path}`;
+    if (Date.now() - (notAllowedAt.get(key) ?? 0) < 24 * 3_600_000) {
+      errors.push(`${a.path}: not allowed`);
+      continue;
+    }
     try {
-      const data = await zohoGet(a.path);
+      const data = await zohoGet(a.path, {}, { quietNotAllowed: true });
       const stores = arr(data[a.listKey])
         .flatMap((item) => [item, ...arr(item.child_locations)])
         .map((item) => readStore(item, a.idKey, a.nameKey))
@@ -649,7 +661,9 @@ async function fetchZohoStoresOfOrg(): Promise<ZohoStore[]> {
       }
       errors.push(`${a.path}: empty`);
     } catch (error) {
-      errors.push(`${a.path}: ${error instanceof Error ? error.message : String(error)}`);
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/not authorized/i.test(msg)) notAllowedAt.set(key, Date.now());
+      errors.push(`${a.path}: ${msg}`);
     }
   }
   // Fallback: collect the store names printed on recent bills (needs only invoice access).
