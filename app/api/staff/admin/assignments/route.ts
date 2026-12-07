@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireStaff } from "@/lib/auth";
 import { inScope, teamScope } from "@/lib/team-access";
+import { isAdmin } from "@/lib/roles";
 import { isMonth } from "@/lib/performance-rules";
 import { todayISO } from "@/lib/helpers";
 import { supabaseAdmin } from "@/lib/supabase/server";
@@ -96,9 +97,11 @@ export async function GET(request: Request) {
     partTimeLeft,
     shifts: settings.shifts,
     grace: settings.lateGraceMinutes,
+    duties: settings.dutiesRequired,
     stores: [...stores].sort(),
     month: m,
-    can: { manage: scope.manage, transfer: scope.transfer, delete: scope.canDelete, allStores: scope.stores === null },
+    // Admins set targets on Targets & incentives (with groups and salaries); here for HR and Store Managers.
+    can: { manage: scope.manage, transfer: scope.transfer, delete: scope.canDelete, allStores: scope.stores === null, targets: !isAdmin(auth.staff.role) },
   });
 }
 
@@ -239,9 +242,12 @@ export async function POST(request: Request) {
       if (!shifts.length) return NextResponse.json({ error: "Keep at least one shift." }, { status: 400 });
       const grace = Math.round(Number(body.grace));
       if (!Number.isFinite(grace) || grace < 0 || grace > 180) return NextResponse.json({ error: "Grace minutes must be 0–180." }, { status: 400 });
+      // Duties needed in a month (the 26-duty rule), set with the shifts.
+      const duties = body.duties === undefined ? undefined : Math.round(Number(body.duties));
+      if (duties !== undefined && (!Number.isFinite(duties) || duties < 1 || duties > 31)) return NextResponse.json({ error: "Duties must be between 1 and 31." }, { status: 400 });
       const before = await loadPerformanceSettings(true);
-      await savePerformanceSettings({ shifts, lateGraceMinutes: grace });
-      await logAudit(auth.staff, "shifts", "shifts", { shifts: before.shifts, grace: before.lateGraceMinutes }, { shifts, grace }).catch(() => undefined);
+      await savePerformanceSettings({ shifts, lateGraceMinutes: grace, ...(duties !== undefined ? { dutiesRequired: duties } : {}) });
+      await logAudit(auth.staff, "shifts", "shifts", { shifts: before.shifts, grace: before.lateGraceMinutes, duties: before.dutiesRequired }, { shifts, grace, duties }).catch(() => undefined);
       await changed();
       return NextResponse.json({ ok: true });
     }

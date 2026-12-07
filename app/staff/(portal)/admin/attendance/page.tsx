@@ -158,7 +158,7 @@ export default function AttendanceSetupPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold">Attendance (eTimeTrackLite)</h1>
+        <h1 className="text-3xl font-bold">Punching machines &amp; cameras</h1>
         <p className="mt-2 max-w-3xl text-sm text-black/60">
           Shows who is in each store right now. A small script on the office PC reads new punches from eTimeTrackLite
           every 2 minutes and sends them here. eTimeTrackLite and the machines keep working exactly as before.

@@ -32,7 +32,7 @@ export default async function AlertsPage() {
   const appPhone = "App + phone";
   const perPerson = "App + phone; e-mail / WhatsApp for people who have it on (Staff users)";
   const rows: Row[] = [
-    { alert: "Sales update", when: `During the day at ${settings.alertTimes.join(", ")}`, who: "Chosen below", how: "App + phone; e-mail for the groups ticked below", change: { href: "/staff/admin/performance#store-hours", label: "Alert times" } },
+    { alert: "Sales update", when: `During the day at ${settings.alertTimes.join(", ")}`, who: "Chosen below", how: "App + phone; e-mail for the groups ticked below" },
     { alert: "End-of-day report", when: "After each store closes and its bills are copied", who: "That store's manager and management", how: "App + phone; e-mail as ticked below" },
     { alert: "Stock alert", when: `Every morning at ${settings.stockAlertTime}`, who: "That store's manager and management", how: "App + phone; e-mail as ticked below" },
     { alert: "Store opened / closed", when: "When the opening or closing punch comes in", who: "Same people as the end-of-day report; a wrong person opening or closing also goes to the store's Directors", how: appPhone, change: { href: "/staff/admin/stores", label: "Stores (hours)" } },

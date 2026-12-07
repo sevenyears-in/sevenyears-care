@@ -123,7 +123,7 @@ async function alertNewMachines(devices: string[]) {
   const ids = ((admins ?? []) as { id: string }[]).map((a) => a.id);
   if (!ids.length) return;
   const title = devices.length === 1 ? "New punching machine" : `${devices.length} new punching machines`;
-  const body = `Machine ${devices.join(", ")} is sending punches but its store isn't known yet. Choose its store in Settings → Attendance → Punching machines, and its opening and closing times will show.`;
+  const body = `Machine ${devices.join(", ")} is sending punches but its store isn't known yet. Choose its store in Settings → Punching machines & cameras, and its opening and closing times will show.`;
   await supabaseAdmin.from("staff_notifications").insert(ids.map((id) => ({ staff_id: id, ticket_type: null, ticket_id: null, ticket_number: null, title, body })));
   await pushToStaff(ids, { title, body, url: `${siteUrl()}/staff/admin/attendance` }).catch(() => null);
 }

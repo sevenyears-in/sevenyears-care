@@ -81,7 +81,7 @@ export default async function PerformanceSettingsPage({ searchParams }: { search
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#ff5e79]">Settings</p>
           <h1 className="mt-1 text-2xl font-bold sm:text-3xl">Sales targets &amp; incentives</h1>
-          <p className="mt-1 text-sm text-black/55">Targets, incentives, products, group names, discount limit and copying bills from Zoho POS.</p>
+          <p className="mt-1 text-sm text-black/55">Each person&apos;s target, group and salary, incentive rules, products, group names and the discount rule.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/staff/admin/performance/sales-check" className="rounded-full bg-white px-4 py-2 text-sm font-semibold ring-1 ring-black/10 hover:bg-black/5">

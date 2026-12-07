@@ -208,6 +208,6 @@ export async function cameraWalkins(store: string, day: string): Promise<CameraC
       ? undefined
       : checker
         ? `Still checking ${pending} doorway photo(s); the count is complete in a few minutes.`
-        : "Counting unavailable: the photo check is switched off (Settings → Attendance → AI photo check).",
+        : "Counting unavailable: the photo check is switched off (Settings → Punching machines & cameras → AI photo check).",
   };
 }

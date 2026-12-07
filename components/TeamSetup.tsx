@@ -24,7 +24,7 @@ type Person = {
 };
 type Shift = { name: string; start: string; end?: string };
 type LeftPt = { userId: string; name: string; store: string | null; leftOn: string | null };
-type Data = { people: Person[]; partTimeLeft?: LeftPt[]; shifts: Shift[]; grace: number; stores: string[]; month: string; can: { manage: boolean; transfer: boolean; delete: boolean; allStores: boolean } };
+type Data = { people: Person[]; partTimeLeft?: LeftPt[]; shifts: Shift[]; grace: number; duties?: number; stores: string[]; month: string; can: { manage: boolean; transfer: boolean; delete: boolean; allStores: boolean; targets?: boolean } };
 
 const card = "rounded-3xl bg-white p-6 soft-card ring-1 ring-black/5";
 const input = "rounded-xl bg-white px-3 py-2 text-sm ring-1 ring-black/10";
@@ -94,6 +94,7 @@ function ShiftsCard({ data, reload }: { data: Data; reload: () => void }) {
   const [editing, setEditing] = useState(false);
   const [shifts, setShifts] = useState<Shift[]>(data.shifts);
   const [grace, setGrace] = useState(String(data.grace));
+  const [duties, setDuties] = useState(String(data.duties ?? 26));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -102,6 +103,7 @@ function ShiftsCard({ data, reload }: { data: Data; reload: () => void }) {
   const start = () => {
     setShifts(data.shifts.map((s) => ({ ...s })));
     setGrace(String(data.grace));
+    setDuties(String(data.duties ?? 26));
     setError("");
     setEditing(true);
   };
@@ -109,7 +111,7 @@ function ShiftsCard({ data, reload }: { data: Data; reload: () => void }) {
     setBusy(true);
     setError("");
     try {
-      await post({ action: "shifts", shifts, grace });
+      await post({ action: "shifts", shifts, grace, ...(data.duties !== undefined ? { duties } : {}) });
       setEditing(false);
       reload();
     } catch (e) {
@@ -143,7 +145,7 @@ function ShiftsCard({ data, reload }: { data: Data; reload: () => void }) {
     <div className={card}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold">Shifts</h2>
+          <h2 className="text-lg font-bold">Shifts & attendance</h2>
           <p className="mt-1 text-sm text-black/60">The first shift is used for anyone without a shift of their own.</p>
         </div>
         {!data.can.manage ? null : !editing ? (
@@ -186,6 +188,12 @@ function ShiftsCard({ data, reload }: { data: Data; reload: () => void }) {
             <input className={`${input} w-20`} inputMode="numeric" value={grace} onChange={(e) => setGrace(e.target.value.replace(/[^\d]/g, ""))} />
             minutes after the shift start
           </label>
+          {data.duties !== undefined && (
+            <label className="flex items-center gap-2">
+              <input className={`${input} w-20`} inputMode="numeric" value={duties} onChange={(e) => setDuties(e.target.value.replace(/[^\d]/g, ""))} />
+              duties needed in a month (each duty short is one unauthorised absence)
+            </label>
+          )}
         </div>
       ) : (
         <div className="mt-4 flex flex-wrap gap-2">
@@ -196,6 +204,11 @@ function ShiftsCard({ data, reload }: { data: Data; reload: () => void }) {
             </span>
           ))}
           <span className="px-1 py-1.5 text-sm text-black/55">· late after {data.grace} min</span>
+          {data.duties !== undefined && (
+            <span className="w-full px-1 text-sm text-black/55">
+              <b>{data.duties}</b> duties a month. Each duty short is one unauthorised absence: 1 → 75% paid, 2 → 50%, 3 or more → nothing.
+            </span>
+          )}
         </div>
       )}
 
@@ -290,7 +303,11 @@ function PeopleCard({ data, reload, month, setMonth }: { data: Data; reload: () 
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <input type="month" className={input} value={month} disabled={editT} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-          {!editT ? (
+          {data.can.targets === false ? (
+            <a href="/staff/admin/performance#incentives" className={ghost}>
+              Targets are set on Targets &amp; incentives →
+            </a>
+          ) : !editT ? (
             <button className={primary} onClick={startTargets} disabled={!data.people.some((p) => p.editable)}>
               ✎ Edit targets
             </button>

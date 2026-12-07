@@ -65,6 +65,31 @@ function shiftMonth(m: string, by: number) {
 }
 const fmtDate = (d: string | null) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "");
 
+/** Settings → Zoho POS: copying bills, earlier months, stock and the Excel upload. */
+export function ZohoDataCards(props: {
+  month: string;
+  thisMonth: string;
+  today: string;
+  settings: PerformanceSettings;
+  stores: string[];
+  billsCopied: number;
+  lastBillDate: string | null;
+  backfill: Backfill;
+  stock: StockReadState | null;
+  isSuperAdmin: boolean;
+}) {
+  return (
+    <div className="space-y-6">
+      <SyncCard month={props.month} today={props.today} settings={props.settings} billsCopied={props.billsCopied} lastBillDate={props.lastBillDate} />
+      <NightCopyCard backfill={props.backfill} thisMonth={props.thisMonth} />
+      <StockCard stock={props.stock} isSuperAdmin={props.isSuperAdmin} zohoToday={props.backfill.zohoToday} quota={props.backfill.dailyQuota} />
+      <Card title="Upload from Excel" intro="For urgent cases, or when Zoho requests are running short: upload sales (item-wise, by date) or stock on hand exported from Zoho POS.">
+        <ExcelImport stores={props.stores} />
+      </Card>
+    </div>
+  );
+}
+
 export function PerformanceAdmin(props: {
   month: string;
   thisMonth: string;
@@ -95,10 +120,10 @@ export function PerformanceAdmin(props: {
         {[
           ["#incentives", "🎯 Targets & incentives"],
           ["/staff/admin/stores", "🏬 Stores (targets, hours, holidays)"],
-          ["#store-targets", "📏 Discount & attendance rules"],
-          ["#store-hours", "📅 Lean days & alert times"],
+          ["#store-targets", "📏 Discount rule & staff worth"],
+          ["#store-hours", "📅 Lean days & stock velocity"],
           ["/staff/admin/alerts", "🔔 Alerts (who gets what)"],
-          ["#zoho-data", "🔗 Zoho data"],
+          ["/staff/admin/zoho", "🔗 Zoho POS (bills, stock, Excel upload)"],
           ["#history", "🕑 Change history"],
         ].map(([href, label]) => (
           <a key={href} href={href} className="rounded-full bg-white px-3.5 py-2 text-sm font-semibold text-[#5b55c9] ring-1 ring-black/10 hover:bg-[#f4f3fd]">
@@ -118,14 +143,6 @@ export function PerformanceAdmin(props: {
       </div>
       <div id="store-hours" className="scroll-mt-24">
         <BusinessDayCard settings={props.settings} />
-      </div>
-      <div id="zoho-data" className="scroll-mt-24 space-y-6">
-        <SyncCard month={props.month} today={props.today} settings={props.settings} billsCopied={props.billsCopied} lastBillDate={props.lastBillDate} />
-        <NightCopyCard backfill={props.backfill} thisMonth={props.thisMonth} />
-        <StockCard stock={props.stock} isSuperAdmin={props.isSuperAdmin} zohoToday={props.backfill.zohoToday} quota={props.backfill.dailyQuota} />
-        <Card title="Upload from Excel" intro="For urgent cases, or when Zoho requests are running short: upload sales (item-wise, by date) or stock on hand exported from Zoho POS.">
-          <ExcelImport stores={props.stores} />
-        </Card>
       </div>
       <div id="history" className="scroll-mt-24">
         <AuditCard rows={props.audit} />
@@ -395,13 +412,11 @@ function BusinessDayCard({ settings }: { settings: PerformanceSettings }) {
   const [error, setError] = useState("");
   const [lean, setLean] = useState("");
   const [shortDay, setShortDay] = useState("");
-  const [alerts, setAlerts] = useState("");
   const [velocity, setVelocity] = useState("");
   const [reorderTo, setReorderTo] = useState("");
   function start() {
     setLean(String(Math.round(settings.leanBelowPct * 100)));
     setShortDay(String(Math.round(settings.shortDayPct * 100)));
-    setAlerts(settings.alertTimes.join(", "));
     setVelocity(String(settings.velocityDays));
     setReorderTo(String(settings.reorderToDays));
     setError("");
@@ -411,7 +426,7 @@ function BusinessDayCard({ settings }: { settings: PerformanceSettings }) {
     setBusy(true);
     setError("");
     try {
-      await post({ action: "business_day", leanBelowPct: lean, shortDayPct: shortDay, alertTimes: alerts, velocityDays: velocity, reorderToDays: reorderTo });
+      await post({ action: "business_day", leanBelowPct: lean, shortDayPct: shortDay, velocityDays: velocity, reorderToDays: reorderTo });
       setEditing(false);
       router.refresh();
     } catch (e) {
@@ -422,7 +437,7 @@ function BusinessDayCard({ settings }: { settings: PerformanceSettings }) {
   }
   return (
     <Card
-      title="Lean days, alert times & stock velocity"
+      title="Lean days & stock velocity"
       intro={
         <>
           A day is compared (peak / lean days, averages, end-of-day report) only after the store closes and the bills are copied after closing. Today is shown as live. Store hours and holidays are set in{" "}
@@ -469,10 +484,6 @@ function BusinessDayCard({ settings }: { settings: PerformanceSettings }) {
               </p>
             )}
           </div>
-        </div>
-        <div className="rounded-2xl bg-black/[0.02] p-4 ring-1 ring-black/5">
-          <p className="text-xs font-bold uppercase tracking-wide text-black/45">Performance alerts (store time)</p>
-          {editing ? <input className={`${input} mt-1`} value={alerts} onChange={(e) => setAlerts(e.target.value)} placeholder="11:00, 14:00, 17:00, 20:00" /> : <p className="mt-1">{settings.alertTimes.join(" · ")}</p>}
         </div>
         <div className="rounded-2xl bg-black/[0.02] p-4 ring-1 ring-black/5">
           <p className="text-xs font-bold uppercase tracking-wide text-black/45">Stock velocity</p>
@@ -1377,12 +1388,10 @@ function SettingsCard({ settings }: { settings: PerformanceSettings }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [pct, setPct] = useState(String(settings.highDiscountPct));
-  const [duties, setDuties] = useState(String(settings.dutiesRequired));
   const [sps, setSps] = useState(settings.salesPerSalary ? String(settings.salesPerSalary) : "");
 
   function start() {
     setPct(String(settings.highDiscountPct));
-    setDuties(String(settings.dutiesRequired));
     setSps(settings.salesPerSalary ? String(settings.salesPerSalary) : "");
     setEditing(true);
     setError("");
@@ -1392,7 +1401,7 @@ function SettingsCard({ settings }: { settings: PerformanceSettings }) {
     setBusy(true);
     setError("");
     try {
-      await post({ action: "settings", highDiscountPct: pct, dutiesRequired: duties, salesPerSalary: sps });
+      await post({ action: "settings", highDiscountPct: pct, salesPerSalary: sps });
       setEditing(false);
       router.refresh();
     } catch (e) {
@@ -1404,8 +1413,8 @@ function SettingsCard({ settings }: { settings: PerformanceSettings }) {
 
   return (
     <Card
-      title="Discount & attendance rules"
-      intro="The discount limit, the attendance rule and sales for every ₹1 of salary. Shifts and late coming are set in People → Shifts, targets & transfers."
+      title="Discount rule & staff worth"
+      intro="The discount limit and sales for every ₹1 of salary. Shifts, late coming and the duties rule are set in People → Shifts, targets & attendance."
       actions={
         !editing ? (
           <button className={primary} onClick={start}>
@@ -1434,18 +1443,6 @@ function SettingsCard({ settings }: { settings: PerformanceSettings }) {
           ) : (
             <p className="mt-1 text-sm">
               A bill is flagged when its discount is more than <b>{settings.highDiscountPct}%</b> of the bill.
-            </p>
-          )}
-        </div>
-        <div className="rounded-2xl bg-black/[0.02] p-4 ring-1 ring-black/5">
-          <p className="text-xs font-bold uppercase tracking-wide text-black/45">Attendance</p>
-          {editing ? (
-            <label className="mt-2 flex items-center gap-2 text-sm">
-              <input className={`${input} w-20`} inputMode="numeric" value={duties} onChange={(e) => setDuties(e.target.value.replace(/[^\d]/g, ""))} /> duties needed in a month
-            </label>
-          ) : (
-            <p className="mt-1 text-sm">
-              <b>{settings.dutiesRequired}</b> duties a month. Each duty short is one unauthorised absence: 1 → 75% paid, 2 → 50%, 3 or more → nothing.
             </p>
           )}
         </div>
@@ -1592,6 +1589,7 @@ export function AlertsCard({ settings, runs, isSuperAdmin, pushReady, emailReady
   const [stockOn, setStockOn] = useState(settings.stockAlertOn);
   const [stockTime, setStockTime] = useState(settings.stockAlertTime);
   const [stockMail, setStockMail] = useState<AlertAudience[]>(settings.stockAlertEmailTo);
+  const [times, setTimes] = useState(settings.alertTimes.join(", "));
   const [test, setTest] = useState<TestResult | null>(null);
   const [stockTest, setStockTest] = useState<StockTestRow[] | null>(null);
   const toggle = (list: AlertAudience[], k: AlertAudience) => (list.includes(k) ? list.filter((x) => x !== k) : [...list, k]);
@@ -1604,6 +1602,7 @@ export function AlertsCard({ settings, runs, isSuperAdmin, pushReady, emailReady
     setStockOn(settings.stockAlertOn);
     setStockTime(settings.stockAlertTime);
     setStockMail(settings.stockAlertEmailTo);
+    setTimes(settings.alertTimes.join(", "));
     setError("");
     setEditing(true);
   }
@@ -1616,7 +1615,7 @@ export function AlertsCard({ settings, runs, isSuperAdmin, pushReady, emailReady
     setBusy(true);
     setError("");
     try {
-      await post({ action: "alert_plan", alertsOn: on, alertTo: to, alertEmailTo: mail, eodOn, eodEmailTo: eodMail, stockAlertOn: stockOn, stockAlertTime: stockTime, stockAlertEmailTo: stockMail });
+      await post({ action: "alert_plan", alertTimes: times, alertsOn: on, alertTo: to, alertEmailTo: mail, eodOn, eodEmailTo: eodMail, stockAlertOn: stockOn, stockAlertTime: stockTime, stockAlertEmailTo: stockMail });
       setEditing(false);
       router.refresh();
     } catch (e) {
@@ -1655,7 +1654,7 @@ export function AlertsCard({ settings, runs, isSuperAdmin, pushReady, emailReady
   return (
     <Card
       title="Sales alerts, stock alerts & end-of-day reports"
-      intro={`Sales updates at ${settings.alertTimes.join(", ")} (change the times above) and a report per store after closing. Everyone chosen gets them in the app and as a phone / browser notification; e-mail only for the groups ticked.`}
+      intro={`Sales updates at ${settings.alertTimes.join(", ")} and a report per store after closing. Everyone chosen gets them in the app and as a phone / browser notification; e-mail only for the groups ticked.`}
       actions={
         editing ? (
           <div className="flex gap-2">
@@ -1702,6 +1701,10 @@ export function AlertsCard({ settings, runs, isSuperAdmin, pushReady, emailReady
               <label className="flex items-center gap-2 font-semibold">
                 <input type="checkbox" checked={on} disabled={!isSuperAdmin && !settings.alertsOn} onChange={(e) => setOn(e.target.checked)} /> Send sales updates
               </label>
+              <label className="block text-xs text-black/55">
+                At (store time)
+                <input className={`${input} mt-1`} value={times} onChange={(e) => setTimes(e.target.value)} placeholder="11:00, 14:00, 17:00, 20:00" />
+              </label>
               <p className="text-xs text-black/45">Who gets them / who also gets an e-mail:</p>
               {ALERT_AUDIENCES.map((a) => (
                 <div key={a.key} className="flex flex-wrap items-center gap-3">
@@ -1717,7 +1720,7 @@ export function AlertsCard({ settings, runs, isSuperAdmin, pushReady, emailReady
           ) : (
             <div className="mt-1 space-y-1">
               <p>
-                <b className={settings.alertsOn ? "text-green-700" : "text-black/50"}>{settings.alertsOn ? "ON" : "OFF"}</b> · to {names(settings.alertTo)}
+                <b className={settings.alertsOn ? "text-green-700" : "text-black/50"}>{settings.alertsOn ? "ON" : "OFF"}</b> · at {settings.alertTimes.join(", ")} · to {names(settings.alertTo)}
               </p>
               <p className="text-xs text-black/55">E-mail also to: {names(settings.alertEmailTo)}</p>
             </div>

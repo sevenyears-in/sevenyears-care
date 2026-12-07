@@ -102,16 +102,15 @@ function staffNav({
   const items: (NavLink & { show: boolean })[] = [
     { group: P, show: admin, href: "/staff/admin/users", label: "Staff users", icon: "👥" },
     { group: P, show: superAdmin, href: "/staff/admin/roles", label: "Roles & access", icon: "🔐" },
-    { group: P, show: team, href: "/staff/team", label: role === "store_manager" ? "Team shifts & targets" : "Shifts, targets & transfers", icon: "⏰" },
+    { group: P, show: team, href: "/staff/team", label: role === "store_manager" ? "Team shifts & targets" : admin ? "Shifts, transfers & attendance" : "Shifts, targets & attendance", icon: "⏰" },
     { group: S, show: admin, href: "/staff/admin/stores", label: "Stores (targets, hours, holidays, technician)", icon: "🏬" },
-    { group: I, show: admin, href: "/staff/admin/performance#incentives", label: "Targets & incentives", icon: "🎯" },
-    { group: I, show: admin, href: "/staff/admin/performance#store-targets", label: "Discount & attendance rules", icon: "📏" },
+    { group: I, show: admin, href: "/staff/admin/performance", label: "Targets & incentives", icon: "🎯" },
     { group: C, show: admin, href: "/staff/admin/categories", label: "Warranty categories", icon: "🗂️" },
     { group: C, show: superAdmin, href: "/staff/admin/extended-warranty", label: "Extended warranty & payments", icon: "💳" },
     { group: C, show: superAdmin, href: "/staff/admin/channels", label: "Complaint channels", icon: "💬" },
     { group: A, show: admin, href: "/staff/admin/alerts", label: "Alerts — who gets what", icon: "🔔" },
-    { group: X, show: superAdmin, href: "/staff/admin/zoho", label: "Zoho POS", icon: "🔗" },
-    { group: X, show: superAdmin, href: "/staff/admin/attendance", label: "Punching machines (eTimeTrackLite)", icon: "🕒" },
+    { group: X, show: admin, href: "/staff/admin/zoho", label: "Zoho POS (bills & stock)", icon: "🔗" },
+    { group: X, show: superAdmin, href: "/staff/admin/attendance", label: "Punching machines & cameras", icon: "🕒" },
     { group: X, show: superAdmin, href: "/staff/admin/notifications", label: "E-mail & WhatsApp", icon: "✉️" },
   ];
   const settings: NavLink[] = items.filter((i) => i.show).map((i) => ({ href: i.href, label: i.label, icon: i.icon, group: i.group }));

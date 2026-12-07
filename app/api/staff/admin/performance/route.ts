@@ -122,8 +122,9 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
     case "settings": {
       const pct = Number(body.highDiscountPct);
       if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return bad("High discount must be between 0 and 100%.");
-      const duties = Math.round(Number(body.dutiesRequired));
-      if (!Number.isFinite(duties) || duties < 1 || duties > 31) return bad("Duties must be between 1 and 31.");
+      // The duties rule is set on Shifts, targets & attendance; changed here only when sent.
+      const duties = body.dutiesRequired === undefined ? undefined : Math.round(Number(body.dutiesRequired));
+      if (duties !== undefined && (!Number.isFinite(duties) || duties < 1 || duties > 31)) return bad("Duties must be between 1 and 31.");
       // Store targets and "not opened yet" are set on Settings → Stores; changed here only when sent.
       let storeTargets: Record<string, number> | undefined;
       if (body.storeTargets !== undefined) {
@@ -149,7 +150,7 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
       if (grace !== undefined && (!Number.isFinite(grace) || grace < 0 || grace > 180)) return bad("Late minutes must be between 0 and 180.");
       await savePerformanceSettings({
         highDiscountPct: Math.round(pct * 100) / 100,
-        dutiesRequired: duties,
+        ...(duties !== undefined ? { dutiesRequired: duties } : {}),
         ...(storeTargets ? { storeTargets } : {}),
         ...(excludedStores ? { excludedStores } : {}),
         salesPerSalary: Math.round(sps * 10) / 10,
@@ -289,11 +290,13 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
       const lean = pctIn(body.leanBelowPct, 0.3, 1);
       const shortDay = pctIn(body.shortDayPct, 0, 0.6);
       if (lean === null || shortDay === null) return bad("Lean days: use 30–100%; short days: 0–60%.");
+      // Sales update times are set on Settings → Alerts; changed here only when sent.
+      const alertSent = body.alertTimes !== undefined;
       const alertTimes = String(body.alertTimes ?? "")
         .split(/[\s,]+/)
         .map((x) => x.trim())
         .filter(Boolean);
-      if (!alertTimes.length || alertTimes.some((t) => !time.test(t)) || alertTimes.length > 8) return bad("Alert times: up to 8 times like 11:00, 14:00.");
+      if (alertSent && (!alertTimes.length || alertTimes.some((t) => !time.test(t)) || alertTimes.length > 8)) return bad("Alert times: up to 8 times like 11:00, 14:00.");
       const velocity = Math.round(Number(body.velocityDays));
       const reorderTo = Math.round(Number(body.reorderToDays));
       if (!(velocity >= 7 && velocity <= 90) || !(reorderTo >= 7 && reorderTo <= 120)) return bad("Sales days 7–90; reorder up to 7–120 days of stock.");
@@ -302,7 +305,7 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
         ...(specialSent ? { specialDays: [...new Set(special)].sort() } : {}),
         leanBelowPct: lean,
         shortDayPct: shortDay,
-        alertTimes: [...new Set(alertTimes.map((t) => t.padStart(5, "0")))].sort(),
+        ...(alertSent ? { alertTimes: [...new Set(alertTimes.map((t) => t.padStart(5, "0")))].sort() } : {}),
         velocityDays: velocity,
         reorderToDays: reorderTo,
       });
@@ -319,7 +322,15 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
       }
       const stockTime = String(body.stockAlertTime ?? "10:00").trim();
       if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(stockTime)) return bad("Stock alert time: use a time like 10:00.");
+      // Sales update times (store time), set with the alerts.
+      let times: string[] | undefined;
+      if (body.alertTimes !== undefined) {
+        times = String(body.alertTimes ?? "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+        if (!times.length || times.length > 8 || times.some((t) => !/^([01]?\d|2[0-3]):[0-5]\d$/.test(t))) return bad("Sales update times: up to 8 times like 11:00, 14:00.");
+        times = [...new Set(times.map((t) => t.padStart(5, "0")))].sort();
+      }
       await savePerformanceSettings({
+        ...(times ? { alertTimes: times } : {}),
         alertsOn: Boolean(body.alertsOn),
         alertTo: pick(body.alertTo),
         alertEmailTo: pick(body.alertEmailTo),
