@@ -81,6 +81,23 @@ export async function savePerformanceSettings(change: Partial<PerformanceSetting
   return value;
 }
 
+/**
+ * "Leave out (not opened yet)" ends by itself: a left-out store whose first bill has come in from Zoho
+ * is taken off the list, so it appears on the dashboard, sales alerts and reports without anyone
+ * changing Settings. Returns the stores that were opened.
+ */
+export async function openStoresThatBill(): Promise<string[]> {
+  const s = await loadPerformanceSettings();
+  if (!s.excludedStores.length) return [];
+  const { storeOpenedOn } = await import("@/lib/daily-sales");
+  const opened = await storeOpenedOn(s.excludedStores.map((x) => x.toUpperCase()));
+  const nowOpen = s.excludedStores.filter((x) => opened.get(x.toUpperCase()));
+  if (!nowOpen.length) return [];
+  await savePerformanceSettings({ excludedStores: s.excludedStores.filter((x) => !nowOpen.includes(x)) });
+  console.log("Stores now billing, no longer left out:", nowOpen.join(", "));
+  return nowOpen.map((x) => x.toUpperCase());
+}
+
 /** Incentive schemes (the policy defaults until something is changed in Settings). */
 export async function loadIncentiveRules(fresh = false): Promise<IncentiveRule[]> {
   if (!fresh && rulesCache && Date.now() - rulesCache.at < SETTINGS_TTL) return rulesCache.value;

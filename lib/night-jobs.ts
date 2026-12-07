@@ -36,6 +36,11 @@ async function dayTick() {
   const { openCloseTick } = await import("@/lib/store-open-close");
   const oc = await openCloseTick().catch((e) => `open/close error: ${e instanceof Error ? e.message : e}`);
   if (!/nothing due|already running|no store devices/.test(oc)) console.log("Store open/close:", oc);
+  // A store left out as "not opened yet" that has started billing is opened (checked every 15 minutes).
+  if (new Date().getMinutes() % 15 === 0) {
+    const { openStoresThatBill } = await import("@/lib/performance-settings");
+    await openStoresThatBill().catch((e) => console.error("Opening stores that bill failed:", e));
+  }
   const { alertTick } = await import("@/lib/sales-alerts");
   const { eodTick } = await import("@/lib/eod-report");
   const a = await alertTick().catch((e) => `alerts error: ${e instanceof Error ? e.message : e}`);

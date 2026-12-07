@@ -603,7 +603,9 @@ async function buildMonthReport(month: string): Promise<MonthReport> {
   const offerDisc = offerDiscounts(rules, promos, promoLines.sold);
   const invoices = rawInvoices.map((b) => (offerDisc.has(b.invoice_id) ? { ...b, discount: Math.max(0, b.discount - (offerDisc.get(b.invoice_id) ?? 0)) } : b));
 
-  const excluded = new Set(settings.excludedStores.map((s) => s.toUpperCase()));
+  // A store left out as "not opened yet" shows as soon as it has billed (and is taken off the list).
+  const nowOpen = await (await import("@/lib/performance-settings")).openStoresThatBill().catch(() => [] as string[]);
+  const excluded = new Set(settings.excludedStores.map((s) => s.toUpperCase()).filter((s) => !nowOpen.includes(s)));
   const today = todayISO();
   const daysGone = today.slice(0, 7) > month ? daysInMonth : today.slice(0, 7) < month ? 0 : Number(today.slice(8, 10));
   const threshold = settings.highDiscountPct / 100;
