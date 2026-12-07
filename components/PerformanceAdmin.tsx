@@ -97,7 +97,7 @@ export function PerformanceAdmin(props: {
           ["/staff/admin/stores", "🏬 Stores (targets, hours, holidays)"],
           ["#store-targets", "📏 Discount & attendance rules"],
           ["#store-hours", "📅 Lean days & alert times"],
-          ["#alerts", "🔔 Alerts & reports"],
+          ["/staff/admin/alerts", "🔔 Alerts (who gets what)"],
           ["#zoho-data", "🔗 Zoho data"],
           ["#history", "🕑 Change history"],
         ].map(([href, label]) => (
@@ -118,9 +118,6 @@ export function PerformanceAdmin(props: {
       </div>
       <div id="store-hours" className="scroll-mt-24">
         <BusinessDayCard settings={props.settings} />
-      </div>
-      <div id="alerts" className="scroll-mt-24">
-        <AlertsCard settings={props.settings} runs={props.alertRuns} isSuperAdmin={props.isSuperAdmin} pushReady={props.pushReady} emailReady={props.emailReady} />
       </div>
       <div id="zoho-data" className="scroll-mt-24 space-y-6">
         <SyncCard month={props.month} today={props.today} settings={props.settings} billsCopied={props.billsCopied} lastBillDate={props.lastBillDate} />
@@ -1582,7 +1579,7 @@ type TestResult = {
   delivered: { inApp: number; push: { devices: number; sent: number; failed: number; error: string | null }; email: { sent: number; failed: number; skipped: number } };
 };
 
-function AlertsCard({ settings, runs, isSuperAdmin, pushReady, emailReady }: { settings: PerformanceSettings; runs: AlertRunView[]; isSuperAdmin: boolean; pushReady: boolean; emailReady: boolean }) {
+export function AlertsCard({ settings, runs, isSuperAdmin, pushReady, emailReady }: { settings: PerformanceSettings; runs: AlertRunView[]; isSuperAdmin: boolean; pushReady: boolean; emailReady: boolean }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
