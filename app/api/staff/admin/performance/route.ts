@@ -124,15 +124,20 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
       if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return bad("High discount must be between 0 and 100%.");
       const duties = Math.round(Number(body.dutiesRequired));
       if (!Number.isFinite(duties) || duties < 1 || duties > 31) return bad("Duties must be between 1 and 31.");
-      const storeTargets: Record<string, number> = {};
-      for (const [store, value] of Object.entries((body.storeTargets ?? {}) as Body)) {
-        const v = money(value);
-        if (v === null) return bad(`Check the target of ${store}.`);
-        if (store.trim()) storeTargets[store.trim().toUpperCase()] = v;
+      // Store targets and "not opened yet" are set on Settings → Stores; changed here only when sent.
+      let storeTargets: Record<string, number> | undefined;
+      if (body.storeTargets !== undefined) {
+        storeTargets = {};
+        for (const [store, value] of Object.entries((body.storeTargets ?? {}) as Body)) {
+          const v = money(value);
+          if (v === null) return bad(`Check the target of ${store}.`);
+          if (store.trim()) storeTargets[store.trim().toUpperCase()] = v;
+        }
       }
-      const excludedStores = (Array.isArray(body.excludedStores) ? body.excludedStores : [])
-        .map((s) => String(s).trim().toUpperCase())
-        .filter(Boolean);
+      const excludedStores =
+        body.excludedStores === undefined
+          ? undefined
+          : (Array.isArray(body.excludedStores) ? body.excludedStores : []).map((s) => String(s).trim().toUpperCase()).filter(Boolean);
       const sps = body.salesPerSalary === "" || body.salesPerSalary === undefined || body.salesPerSalary === null ? 0 : Number(body.salesPerSalary);
       if (!Number.isFinite(sps) || sps < 0 || sps > 1000) return bad("Check the sales for every ₹1 of salary.");
       const shifts = (Array.isArray(body.shifts) ? (body.shifts as Body[]) : [])
@@ -145,8 +150,8 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
       await savePerformanceSettings({
         highDiscountPct: Math.round(pct * 100) / 100,
         dutiesRequired: duties,
-        storeTargets,
-        excludedStores,
+        ...(storeTargets ? { storeTargets } : {}),
+        ...(excludedStores ? { excludedStores } : {}),
         salesPerSalary: Math.round(sps * 10) / 10,
         ...(shifts.length ? { shifts } : {}),
         ...(grace !== undefined ? { lateGraceMinutes: grace } : {}),
@@ -259,6 +264,9 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
 
     case "business_day": {
       // Store hours, holidays / special days, lean-day rules, alert times and stock velocity.
+      // Store hours and holidays are set on Settings → Stores; changed here only when sent.
+      const hoursSent = body.storeHours !== undefined;
+      const specialSent = body.specialDays !== undefined;
       const hours: Record<string, { open: string; close: string }> = {};
       const time = /^([01]?\d|2[0-3]):[0-5]\d$/;
       for (const [k, v] of Object.entries((body.storeHours ?? {}) as Record<string, Body>)) {
@@ -268,7 +276,7 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
         if (!time.test(open) || !time.test(close)) return bad(`Check the opening and closing time of ${k === "*" ? "all stores" : k}.`);
         hours[k === "*" ? "*" : k.toUpperCase()] = { open, close };
       }
-      if (!hours["*"]) return bad("Give the usual opening and closing time.");
+      if (hoursSent && !hours["*"]) return bad("Give the usual opening and closing time.");
       const special = String(body.specialDays ?? "")
         .split(/[\s,]+/)
         .map((x) => x.trim().toUpperCase())
@@ -290,8 +298,8 @@ async function handle(body: Body, staff: StaffUser): Promise<Response> {
       const reorderTo = Math.round(Number(body.reorderToDays));
       if (!(velocity >= 7 && velocity <= 90) || !(reorderTo >= 7 && reorderTo <= 120)) return bad("Sales days 7–90; reorder up to 7–120 days of stock.");
       await savePerformanceSettings({
-        storeHours: hours,
-        specialDays: [...new Set(special)].sort(),
+        ...(hoursSent ? { storeHours: hours } : {}),
+        ...(specialSent ? { specialDays: [...new Set(special)].sort() } : {}),
         leanBelowPct: lean,
         shortDayPct: shortDay,
         alertTimes: [...new Set(alertTimes.map((t) => t.padStart(5, "0")))].sort(),

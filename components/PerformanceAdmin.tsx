@@ -94,8 +94,9 @@ export function PerformanceAdmin(props: {
       <nav aria-label="Sections" className="flex flex-wrap gap-2">
         {[
           ["#incentives", "🎯 Targets & incentives"],
-          ["#store-targets", "🏬 Store targets & rules"],
-          ["#store-hours", "🕘 Store hours & holidays"],
+          ["/staff/admin/stores", "🏬 Stores (targets, hours, holidays)"],
+          ["#store-targets", "📏 Discount & attendance rules"],
+          ["#store-hours", "📅 Lean days & alert times"],
           ["#alerts", "🔔 Alerts & reports"],
           ["#zoho-data", "🔗 Zoho data"],
           ["#history", "🕑 Change history"],
@@ -113,10 +114,10 @@ export function PerformanceAdmin(props: {
         <GroupNamesCard settings={props.settings} people={props.people} />
       </div>
       <div id="store-targets" className="scroll-mt-24">
-        <SettingsCard settings={props.settings} stores={props.stores} />
+        <SettingsCard settings={props.settings} />
       </div>
       <div id="store-hours" className="scroll-mt-24">
-        <BusinessDayCard settings={props.settings} stores={props.stores} />
+        <BusinessDayCard settings={props.settings} />
       </div>
       <div id="alerts" className="scroll-mt-24">
         <AlertsCard settings={props.settings} runs={props.alertRuns} isSuperAdmin={props.isSuperAdmin} pushReady={props.pushReady} emailReady={props.emailReady} />
@@ -390,22 +391,17 @@ function AuditCard({ rows }: { rows: AuditView[] }) {
   );
 }
 
-function BusinessDayCard({ settings, stores }: { settings: PerformanceSettings; stores: string[] }) {
+function BusinessDayCard({ settings }: { settings: PerformanceSettings }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [hours, setHours] = useState<Record<string, { open: string; close: string }>>({});
-  const [special, setSpecial] = useState("");
   const [lean, setLean] = useState("");
   const [shortDay, setShortDay] = useState("");
   const [alerts, setAlerts] = useState("");
   const [velocity, setVelocity] = useState("");
   const [reorderTo, setReorderTo] = useState("");
-  const all = ["*", ...stores];
   function start() {
-    setHours(Object.fromEntries(all.map((s) => [s, settings.storeHours[s] ?? (s === "*" ? { open: "09:30", close: "22:00" } : { open: "", close: "" })])));
-    setSpecial(settings.specialDays.join(", "));
     setLean(String(Math.round(settings.leanBelowPct * 100)));
     setShortDay(String(Math.round(settings.shortDayPct * 100)));
     setAlerts(settings.alertTimes.join(", "));
@@ -418,7 +414,7 @@ function BusinessDayCard({ settings, stores }: { settings: PerformanceSettings; 
     setBusy(true);
     setError("");
     try {
-      await post({ action: "business_day", storeHours: hours, specialDays: special, leanBelowPct: lean, shortDayPct: shortDay, alertTimes: alerts, velocityDays: velocity, reorderToDays: reorderTo });
+      await post({ action: "business_day", leanBelowPct: lean, shortDayPct: shortDay, alertTimes: alerts, velocityDays: velocity, reorderToDays: reorderTo });
       setEditing(false);
       router.refresh();
     } catch (e) {
@@ -427,11 +423,18 @@ function BusinessDayCard({ settings, stores }: { settings: PerformanceSettings; 
       setBusy(false);
     }
   }
-  const h = (s: string) => settings.storeHours[s] ?? settings.storeHours["*"];
   return (
     <Card
-      title="Store hours, special days and alerts"
-      intro="A day is compared (peak / lean days, averages, end-of-day report) only after the store closes and the bills are copied after closing. Today is shown as live."
+      title="Lean days, alert times & stock velocity"
+      intro={
+        <>
+          A day is compared (peak / lean days, averages, end-of-day report) only after the store closes and the bills are copied after closing. Today is shown as live. Store hours and holidays are set in{" "}
+          <a href="/staff/admin/stores" className="font-semibold text-[#5b55c9] underline">
+            Settings → Stores
+          </a>
+          .
+        </>
+      }
       actions={
         editing ? (
           <div className="flex gap-2">
@@ -451,36 +454,7 @@ function BusinessDayCard({ settings, stores }: { settings: PerformanceSettings; 
     >
       {error && <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
       <div className="grid gap-3 text-sm sm:grid-cols-2">
-        <div className="rounded-2xl bg-black/[0.02] p-4 ring-1 ring-black/5">
-          <p className="text-xs font-bold uppercase tracking-wide text-black/45">Opening and closing time</p>
-          {all.map((s) => (
-            <div key={s} className="mt-1 flex flex-wrap items-center gap-2">
-              <span className="w-36 font-semibold">{s === "*" ? "All stores (usual)" : s}</span>
-              {editing ? (
-                <>
-                  <input type="time" className={`${input} w-28 py-1`} value={hours[s]?.open ?? ""} onChange={(e) => setHours({ ...hours, [s]: { ...(hours[s] ?? { open: "", close: "" }), open: e.target.value } })} />
-                  to
-                  <input type="time" className={`${input} w-28 py-1`} value={hours[s]?.close ?? ""} onChange={(e) => setHours({ ...hours, [s]: { ...(hours[s] ?? { open: "", close: "" }), close: e.target.value } })} />
-                </>
-              ) : (
-                <span>
-                  {h(s).open} – {h(s).close}
-                  {s !== "*" && !settings.storeHours[s] ? <span className="text-xs text-black/40"> (usual)</span> : null}
-                </span>
-              )}
-            </div>
-          ))}
-          {editing && <p className="mt-1 text-xs text-black/45">Leave a store empty to use the usual time.</p>}
-        </div>
         <div className="space-y-3">
-          <div className="rounded-2xl bg-black/[0.02] p-4 ring-1 ring-black/5">
-            <p className="text-xs font-bold uppercase tracking-wide text-black/45">Holidays and special days (not compared)</p>
-            {editing ? (
-              <textarea className={`${input} mt-1`} rows={2} placeholder="2026-12-25, VATAKARA:2026-11-14" value={special} onChange={(e) => setSpecial(e.target.value)} />
-            ) : (
-              <p className="mt-1">{settings.specialDays.length ? settings.specialDays.join(", ") : "None"}</p>
-            )}
-          </div>
           <div className="rounded-2xl bg-black/[0.02] p-4 ring-1 ring-black/5">
             <p className="text-xs font-bold uppercase tracking-wide text-black/45">Lean days</p>
             {editing ? (
@@ -1400,7 +1374,7 @@ function PromoCard({ promos, rules, today }: { promos: Promo[]; rules: Incentive
 // Settings
 // ------------------------------------------------------------------
 
-function SettingsCard({ settings, stores }: { settings: PerformanceSettings; stores: string[] }) {
+function SettingsCard({ settings }: { settings: PerformanceSettings }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1408,16 +1382,11 @@ function SettingsCard({ settings, stores }: { settings: PerformanceSettings; sto
   const [pct, setPct] = useState(String(settings.highDiscountPct));
   const [duties, setDuties] = useState(String(settings.dutiesRequired));
   const [sps, setSps] = useState(settings.salesPerSalary ? String(settings.salesPerSalary) : "");
-  const [targets, setTargets] = useState<Record<string, string>>({});
-  const [excluded, setExcluded] = useState<string[]>(settings.excludedStores);
-  const allStores = [...new Set([...stores, ...Object.keys(settings.storeTargets), ...settings.excludedStores])].sort();
 
   function start() {
     setPct(String(settings.highDiscountPct));
     setDuties(String(settings.dutiesRequired));
     setSps(settings.salesPerSalary ? String(settings.salesPerSalary) : "");
-    setTargets(Object.fromEntries(allStores.map((s) => [s, settings.storeTargets[s] ? String(settings.storeTargets[s]) : ""])));
-    setExcluded(settings.excludedStores);
     setEditing(true);
     setError("");
   }
@@ -1426,8 +1395,7 @@ function SettingsCard({ settings, stores }: { settings: PerformanceSettings; sto
     setBusy(true);
     setError("");
     try {
-      const storeTargets = Object.fromEntries(Object.entries(targets).filter(([, v]) => v !== ""));
-      await post({ action: "settings", highDiscountPct: pct, dutiesRequired: duties, storeTargets, excludedStores: excluded, salesPerSalary: sps });
+      await post({ action: "settings", highDiscountPct: pct, dutiesRequired: duties, salesPerSalary: sps });
       setEditing(false);
       router.refresh();
     } catch (e) {
@@ -1439,8 +1407,8 @@ function SettingsCard({ settings, stores }: { settings: PerformanceSettings; sto
 
   return (
     <Card
-      title="Store targets & rules"
-      intro="The normal monthly target of each store, stores not opened yet, the discount limit and the attendance rule. Shifts and late coming are set in People → Shifts, targets & transfers."
+      title="Discount & attendance rules"
+      intro="The discount limit, the attendance rule and sales for every ₹1 of salary. Shifts and late coming are set in People → Shifts, targets & transfers."
       actions={
         !editing ? (
           <button className={primary} onClick={start}>
@@ -1503,30 +1471,13 @@ function SettingsCard({ settings, stores }: { settings: PerformanceSettings; sto
           )}
         </div>
       </div>
-      <div className="mt-4">
-        <p className="text-xs font-bold uppercase tracking-wide text-black/45">Monthly store targets</p>
-        <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {allStores.map((s) => {
-            const off = (editing ? excluded : settings.excludedStores).includes(s);
-            return (
-              <div key={s} className={`rounded-2xl p-3 ring-1 ring-black/5 ${off ? "bg-black/[0.03] text-black/45" : "bg-white"}`}>
-                <p className="text-sm font-bold">{s}</p>
-                {editing ? (
-                  <div className="mt-1 space-y-1.5">
-                    <input className={input} inputMode="numeric" placeholder="Monthly target ₹" disabled={off} value={targets[s] ?? ""} onChange={(e) => setTargets({ ...targets, [s]: e.target.value.replace(/[^\d]/g, "") })} />
-                    <label className="flex items-center gap-2 text-xs">
-                      <input type="checkbox" checked={off} onChange={() => setExcluded(off ? excluded.filter((x) => x !== s) : [...excluded, s])} />
-                      Leave out (not opened yet)
-                    </label>
-                  </div>
-                ) : (
-                  <p className="text-sm">{off ? "Left out" : settings.storeTargets[s] ? rupees(settings.storeTargets[s]) : "No target"}</p>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      <p className="mt-4 text-sm text-black/55">
+        Each store&apos;s monthly target and &ldquo;not opened yet&rdquo; are set in{" "}
+        <a href="/staff/admin/stores" className="font-semibold text-[#5b55c9] underline">
+          Settings → Stores
+        </a>
+        .
+      </p>
     </Card>
   );
 }
