@@ -101,7 +101,7 @@ export async function sendEmail(
   if (!to) return { ok: false, error: "No e-mail address" };
   if (!(await emailConfigured())) {
     await log("email", to, "skipped", { ...meta, subject, error: "E-mail is not set up" });
-    return { ok: false, error: "E-mail is not set up (add the e-mail settings in Alerts Setup)." };
+    return { ok: false, error: "E-mail is not set up (add the e-mail settings in Settings → E-mail & WhatsApp)." };
   }
 
   try {
@@ -148,7 +148,7 @@ export async function sendWhatsApp(
 
   if (!(await whatsappConfigured())) {
     await log("whatsapp", to, "skipped", { ...meta, subject: template, error: "WhatsApp is not set up" });
-    return { ok: false, error: "WhatsApp is not set up (add the token and phone number ID in Alerts Setup)." };
+    return { ok: false, error: "WhatsApp is not set up (add the token and phone number ID in Settings → E-mail & WhatsApp)." };
   }
 
   const s = await whatsappSettings();

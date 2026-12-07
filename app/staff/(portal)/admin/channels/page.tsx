@@ -134,7 +134,7 @@ export default function ChannelsPage() {
         {!view.whatsappReady && (
           <p className="mt-3 rounded-2xl bg-amber-50 p-3 text-sm text-amber-800">
             First add the WhatsApp token and Phone number ID in{" "}
-            <Link href="/staff/admin/notifications" className="font-bold underline">Alerts Setup</Link> — the bot uses them
+            <Link href="/staff/admin/notifications" className="font-bold underline">Settings → E-mail &amp; WhatsApp</Link> — the bot uses them
             to reply.
           </p>
         )}

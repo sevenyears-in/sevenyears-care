@@ -91,21 +91,47 @@ export function PerformanceAdmin(props: {
   const labels = props.settings.groupLabels;
   return (
     <div className="space-y-6">
-      <SyncCard month={props.month} today={props.today} settings={props.settings} billsCopied={props.billsCopied} lastBillDate={props.lastBillDate} />
-      <NightCopyCard backfill={props.backfill} thisMonth={props.thisMonth} />
-      <StockCard stock={props.stock} isSuperAdmin={props.isSuperAdmin} zohoToday={props.backfill.zohoToday} quota={props.backfill.dailyQuota} />
-      <Card title="Upload from Excel" intro="For urgent cases, or when Zoho requests are running short: upload sales (item-wise, by date) or stock on hand exported from Zoho POS.">
-        <ExcelImport stores={props.stores} />
-      </Card>
-      {props.unlinked.length > 0 && <LinksCard unlinked={props.unlinked} people={props.people} />}
-      <TargetsCard {...props} />
-      <IncentiveRulesEditor rules={props.rules} today={props.today} labels={labels} groups={groupList(props.settings).filter((g) => g.key !== "none")} />
-      <PromoCard promos={props.promos} rules={props.rules} today={props.today} />
-      <GroupNamesCard settings={props.settings} people={props.people} />
-      <SettingsCard settings={props.settings} stores={props.stores} />
-      <BusinessDayCard settings={props.settings} stores={props.stores} />
-      <AlertsCard settings={props.settings} runs={props.alertRuns} isSuperAdmin={props.isSuperAdmin} pushReady={props.pushReady} emailReady={props.emailReady} />
-      <AuditCard rows={props.audit} />
+      <nav aria-label="Sections" className="flex flex-wrap gap-2">
+        {[
+          ["#incentives", "🎯 Targets & incentives"],
+          ["#store-targets", "🏬 Store targets & rules"],
+          ["#store-hours", "🕘 Store hours & holidays"],
+          ["#alerts", "🔔 Alerts & reports"],
+          ["#zoho-data", "🔗 Zoho data"],
+          ["#history", "🕑 Change history"],
+        ].map(([href, label]) => (
+          <a key={href} href={href} className="rounded-full bg-white px-3.5 py-2 text-sm font-semibold text-[#5b55c9] ring-1 ring-black/10 hover:bg-[#f4f3fd]">
+            {label}
+          </a>
+        ))}
+      </nav>
+      <div id="incentives" className="scroll-mt-24 space-y-6">
+        {props.unlinked.length > 0 && <LinksCard unlinked={props.unlinked} people={props.people} />}
+        <TargetsCard {...props} />
+        <IncentiveRulesEditor rules={props.rules} today={props.today} labels={labels} groups={groupList(props.settings).filter((g) => g.key !== "none")} />
+        <PromoCard promos={props.promos} rules={props.rules} today={props.today} />
+        <GroupNamesCard settings={props.settings} people={props.people} />
+      </div>
+      <div id="store-targets" className="scroll-mt-24">
+        <SettingsCard settings={props.settings} stores={props.stores} />
+      </div>
+      <div id="store-hours" className="scroll-mt-24">
+        <BusinessDayCard settings={props.settings} stores={props.stores} />
+      </div>
+      <div id="alerts" className="scroll-mt-24">
+        <AlertsCard settings={props.settings} runs={props.alertRuns} isSuperAdmin={props.isSuperAdmin} pushReady={props.pushReady} emailReady={props.emailReady} />
+      </div>
+      <div id="zoho-data" className="scroll-mt-24 space-y-6">
+        <SyncCard month={props.month} today={props.today} settings={props.settings} billsCopied={props.billsCopied} lastBillDate={props.lastBillDate} />
+        <NightCopyCard backfill={props.backfill} thisMonth={props.thisMonth} />
+        <StockCard stock={props.stock} isSuperAdmin={props.isSuperAdmin} zohoToday={props.backfill.zohoToday} quota={props.backfill.dailyQuota} />
+        <Card title="Upload from Excel" intro="For urgent cases, or when Zoho requests are running short: upload sales (item-wise, by date) or stock on hand exported from Zoho POS.">
+          <ExcelImport stores={props.stores} />
+        </Card>
+      </div>
+      <div id="history" className="scroll-mt-24">
+        <AuditCard rows={props.audit} />
+      </div>
     </div>
   );
 }
@@ -1413,8 +1439,8 @@ function SettingsCard({ settings, stores }: { settings: PerformanceSettings; sto
 
   return (
     <Card
-      title="Rules"
-      intro="Discount limit, attendance rule and the normal monthly target of each store."
+      title="Store targets & rules"
+      intro="The normal monthly target of each store, stores not opened yet, the discount limit and the attendance rule. Shifts and late coming are set in People → Shifts, targets & transfers."
       actions={
         !editing ? (
           <button className={primary} onClick={start}>
@@ -1457,15 +1483,6 @@ function SettingsCard({ settings, stores }: { settings: PerformanceSettings; sto
               <b>{settings.dutiesRequired}</b> duties a month. Each duty short is one unauthorised absence: 1 → 75% paid, 2 → 50%, 3 or more → nothing.
             </p>
           )}
-        </div>
-        <div className="rounded-2xl bg-black/[0.02] p-4 ring-1 ring-black/5 sm:col-span-2">
-          <p className="text-xs font-bold uppercase tracking-wide text-black/45">Shifts and late coming</p>
-          <p className="mt-1 text-sm">
-            {settings.shifts.map((sh) => `${sh.name} ${sh.start}${sh.end ? `–${sh.end}` : ""}`).join(" · ")} — late when the first punch is more than <b>{settings.lateGraceMinutes} min</b> after the start of the person&apos;s shift that day.{" "}
-            <a href="/staff/team" className="font-semibold text-[#5b55c9] underline">
-              Change shifts, each person&apos;s shift and transfers →
-            </a>
-          </p>
         </div>
         <div className="rounded-2xl bg-black/[0.02] p-4 ring-1 ring-black/5 sm:col-span-2">
           <p className="text-xs font-bold uppercase tracking-wide text-black/45">Staff worth (management only)</p>
@@ -1726,7 +1743,7 @@ function AlertsCard({ settings, runs, isSuperAdmin, pushReady, emailReady }: { s
           Phone notifications: {pushReady ? "set up" : "not set up (Firebase key missing — in-app and e-mail still work)"}
         </span>
         <span className={`rounded-full px-2.5 py-1 font-semibold ${emailReady ? "bg-green-50 text-green-700" : "bg-amber-100 text-amber-800"}`}>
-          E-mail: {emailReady ? "set up" : "not set up (Alerts Setup)"}
+          E-mail: {emailReady ? "set up" : "not set up (Settings → E-mail & WhatsApp)"}
         </span>
       </div>
       <div className="grid gap-3 text-sm sm:grid-cols-2">

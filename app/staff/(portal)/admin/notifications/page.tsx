@@ -20,7 +20,7 @@ export default async function NotificationSettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold">Alerts Setup</h1>
+        <h1 className="text-3xl font-bold">E-mail &amp; WhatsApp</h1>
         <p className="mt-2 text-sm text-black/60">
           Only the Super Admin can see and change these settings. Dashboard alerts (🔔) always work. Fill in e-mail and
           WhatsApp below to also send alerts there. Staff get alerts only if their e-mail / WhatsApp number is filled in

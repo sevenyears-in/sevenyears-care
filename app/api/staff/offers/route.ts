@@ -117,7 +117,7 @@ export async function POST(request: Request) {
 
   const viaWhatsApp = body.whatsapp === true;
   if (viaWhatsApp && !(await whatsappConfigured())) {
-    return NextResponse.json({ error: "WhatsApp is not connected yet (Settings → Alerts Setup). Untick “Also send on WhatsApp” or set it up first." }, { status: 400 });
+    return NextResponse.json({ error: "WhatsApp is not connected yet (Settings → E-mail & WhatsApp). Untick “Also send on WhatsApp” or set it up first." }, { status: 400 });
   }
 
   // Offers from anyone but the approver wait for approval before customers see them.

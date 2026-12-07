@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { LiveAlerts, useUnreadCount } from "@/components/LiveAlerts";
 import { isAdmin, type Role } from "@/lib/roles";
 import type { Section } from "@/lib/access";
@@ -32,7 +32,7 @@ type Props = {
   lettersWaiting?: number | null;
 };
 
-type NavLink = { href: string; label: string; icon: string; badge?: number };
+type NavLink = { href: string; label: string; icon: string; badge?: number; group?: string };
 
 /** The pages a person can open (Roles & Access decides) and the admin settings pages. */
 function staffNav({
@@ -85,34 +85,37 @@ function staffNav({
     ...(can("feedback") ? [{ href: "/staff/feedback", label: "Feedback", icon: "⭐" }] : []),
     ...(can("register") ? [{ href: "/staff/register", label: "Register Warranty", icon: "🧾" }] : []),
     ...(can("warranties") ? [{ href: "/staff/warranties", label: "Warranties", icon: "🛡️" }] : []),
-  ];
-
-  // Admin pages live under one "Settings" menu so the top bar stays short.
-  const settings: NavLink[] = [
+    // Things admins do or look at often — not settings.
     ...(isAdmin(role)
       ? [
-          { href: "/staff/admin/users", label: "Staff Users", icon: "👥" },
-          { href: "/staff/admin/categories", label: "Warranty Categories", icon: "🗂️" },
-          { href: "/staff/admin/service-setup", label: "Service Setup", icon: "🛠️" },
-          { href: "/staff/admin/offers", label: "Offers & Notifications", icon: "📣" },
+          { href: "/staff/admin/offers", label: "Offers", icon: "📣" },
           { href: "/staff/admin/app-usage", label: "App usage", icon: "📊" },
-          { href: "/staff/admin/performance", label: "Sales targets & incentives", icon: "🎯" },
-          { href: "/staff/team", label: "Shifts, targets & transfers", icon: "⏰" },
-        ]
-      : ["store_manager", "hr_head", "hr_executive"].includes(role)
-        ? [{ href: "/staff/team", label: role === "store_manager" ? "Team shifts & targets" : "Shifts, targets & transfers", icon: "⏰" }]
-        : []),
-    ...(role === "super_admin"
-      ? [
-          { href: "/staff/admin/roles", label: "Roles & Access", icon: "🔐" },
-          { href: "/staff/admin/attendance", label: "Attendance (eTimeTrackLite)", icon: "🕒" },
-          { href: "/staff/admin/notifications", label: "Alerts Setup", icon: "🔔" },
-          { href: "/staff/admin/channels", label: "Complaint Channels", icon: "💬" },
-          { href: "/staff/admin/zoho", label: "Zoho POS", icon: "🔗" },
-          { href: "/staff/admin/extended-warranty", label: "Extended Warranty & Payments", icon: "💳" },
         ]
       : []),
   ];
+
+  // Admin pages live under one "Settings" menu, grouped by what you want to do.
+  const admin = isAdmin(role);
+  const superAdmin = role === "super_admin";
+  const team = admin || ["store_manager", "hr_head", "hr_executive"].includes(role);
+  const P = "People", S = "Stores", I = "Sales & incentives", C = "Customers & service", A = "Alerts", X = "Connections (set up once)";
+  const items: (NavLink & { show: boolean })[] = [
+    { group: P, show: admin, href: "/staff/admin/users", label: "Staff users", icon: "👥" },
+    { group: P, show: superAdmin, href: "/staff/admin/roles", label: "Roles & access", icon: "🔐" },
+    { group: P, show: team, href: "/staff/team", label: role === "store_manager" ? "Team shifts & targets" : "Shifts, targets & transfers", icon: "⏰" },
+    { group: S, show: admin, href: "/staff/admin/performance#store-targets", label: "Store targets & opening", icon: "🏬" },
+    { group: S, show: admin, href: "/staff/admin/performance#store-hours", label: "Store hours & holidays", icon: "🕘" },
+    { group: I, show: admin, href: "/staff/admin/performance#incentives", label: "Targets & incentives", icon: "🎯" },
+    { group: C, show: admin, href: "/staff/admin/categories", label: "Warranty categories", icon: "🗂️" },
+    { group: C, show: superAdmin, href: "/staff/admin/extended-warranty", label: "Extended warranty & payments", icon: "💳" },
+    { group: C, show: admin, href: "/staff/admin/service-setup", label: "Service setup", icon: "🛠️" },
+    { group: C, show: superAdmin, href: "/staff/admin/channels", label: "Complaint channels", icon: "💬" },
+    { group: A, show: admin, href: "/staff/admin/performance#alerts", label: "Sales, stock & report alerts", icon: "🔔" },
+    { group: X, show: superAdmin, href: "/staff/admin/zoho", label: "Zoho POS", icon: "🔗" },
+    { group: X, show: superAdmin, href: "/staff/admin/attendance", label: "Punching machines (eTimeTrackLite)", icon: "🕒" },
+    { group: X, show: superAdmin, href: "/staff/admin/notifications", label: "E-mail & WhatsApp", icon: "✉️" },
+  ];
+  const settings: NavLink[] = items.filter((i) => i.show).map((i) => ({ href: i.href, label: i.label, icon: i.icon, group: i.group }));
   return { links, settings };
 }
 
@@ -146,7 +149,7 @@ export function StaffHeader({ fullName, userId, role, roleLabel, sections, store
 
   // Roles & Access decides which sections each person sees.
   const { links, settings } = staffNav({ role, sections, explanationsWaiting, performanceLabel, offersWaiting, walkinCounter, lettersWaiting });
-  const settingsActive = settings.some((l) => pathname.startsWith(l.href));
+  const settingsActive = settings.some((l) => pathname.startsWith(l.href.split("#")[0]));
 
   const initials =
     fullName
@@ -283,15 +286,18 @@ export function StaffHeader({ fullName, userId, role, roleLabel, sections, store
               ⚙️ Settings <span className={`text-[10px] transition ${settingsOpen ? "rotate-180" : ""}`}>▼</span>
             </button>
             {settingsOpen && (
-              <div role="menu" className="absolute right-0 top-11 z-40 w-60 rounded-2xl bg-white p-2 shadow-xl ring-1 ring-black/10">
+              <div role="menu" className="absolute right-0 top-11 z-40 max-h-[75vh] w-72 overflow-y-auto rounded-2xl bg-white p-2 shadow-xl ring-1 ring-black/10">
                 {settings.map((l, i) => (
+                  <Fragment key={l.href}>
+                  {l.group && l.group !== settings[i - 1]?.group && (
+                    <p className={`px-3 pb-1 text-[11px] font-bold uppercase tracking-wide text-black/40 ${i ? "mt-2 border-t border-black/5 pt-2.5" : "pt-1"}`}>{l.group}</p>
+                  )}
                   <Link
-                    key={l.href}
                     href={l.href}
                     onClick={() => setSettingsOpen(false)}
                     style={navTone(i)}
                     className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold ${
-                      pathname.startsWith(l.href)
+                      pathname.startsWith(l.href) && !l.href.includes("#")
                         ? "bg-[color-mix(in_srgb,var(--c)_14%,transparent)] text-[var(--c)]"
                         : "hover:bg-[color-mix(in_srgb,var(--c)_10%,transparent)] hover:text-[var(--c)]"
                     }`}
@@ -299,6 +305,7 @@ export function StaffHeader({ fullName, userId, role, roleLabel, sections, store
                     <span aria-hidden>{l.icon}</span>
                     {l.label}
                   </Link>
+                  </Fragment>
                 ))}
               </div>
             )}
@@ -343,13 +350,13 @@ export function StaffBottomNav({
   const inBar = new Set(main.map((m) => m.href));
   const more = links.filter((l) => !inBar.has(l.href));
   const moreBadge = more.reduce((a, l) => a + (l.badge ?? 0), 0);
-  const moreActive = [...more, ...settings].some((l) => pathname.startsWith(l.href));
+  const moreActive = [...more, ...settings].some((l) => pathname.startsWith(l.href.split("#")[0]));
 
   // Close the sheet when the page changes.
   useEffect(() => setMoreOpen(false), [pathname]);
 
   const tile = (l: NavLink, i: number) => {
-    const active = pathname.startsWith(l.href);
+    const active = pathname.startsWith(l.href) && !l.href.includes("#");
     return (
       <Link
         key={l.href}
@@ -388,8 +395,15 @@ export function StaffBottomNav({
             {more.length > 0 && <div className="grid grid-cols-3 gap-2.5">{more.map(tile)}</div>}
             {settings.length > 0 && (
               <>
-                <p className="mb-2 mt-5 text-xs font-bold uppercase tracking-wide text-black/45">⚙️ Settings</p>
-                <div className="grid grid-cols-3 gap-2.5">{settings.map((l, i) => tile(l, i + more.length))}</div>
+                <p className="mb-1 mt-5 text-xs font-bold uppercase tracking-wide text-black/45">⚙️ Settings</p>
+                {[...new Set(settings.map((l) => l.group ?? ""))].map((g) => (
+                  <div key={g} className="mt-3">
+                    {g && <p className="mb-1.5 text-[11px] font-semibold text-black/40">{g}</p>}
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {settings.filter((l) => (l.group ?? "") === g).map((l) => tile(l, settings.indexOf(l) + more.length))}
+                    </div>
+                  </div>
+                ))}
               </>
             )}
           </div>

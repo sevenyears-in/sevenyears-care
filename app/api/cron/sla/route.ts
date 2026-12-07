@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     url.searchParams.get("key") ?? request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
 
   if (!secret || secret.length < 16) {
-    return NextResponse.json({ error: "Escalation key is not set (Staff → Alerts Setup)." }, { status: 503 });
+    return NextResponse.json({ error: "Escalation key is not set (Settings → E-mail & WhatsApp)." }, { status: 503 });
   }
   const a = Buffer.from(given);
   const b = Buffer.from(secret);
