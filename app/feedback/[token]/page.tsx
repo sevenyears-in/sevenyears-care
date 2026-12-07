@@ -3,7 +3,8 @@ import { PageShell, cardClass } from "@/components/SiteChrome";
 import { FeedbackForm } from "@/components/FeedbackForm";
 import { readFeedbackToken } from "@/lib/feedback-token";
 import { loadFeedbackSubject, savedFeedback } from "@/lib/feedback";
-import { FORM_TITLES, feedbackQuestions } from "@/lib/feedback-forms";
+import { FORM_TITLES } from "@/lib/feedback-forms";
+import { activeQuestions } from "@/lib/feedback-questions";
 import { STAFF_BEHAVIOUR_CATEGORY } from "@/lib/sla";
 
 export const metadata: Metadata = { title: "Your feedback · Seven Years Care", robots: { index: false } };
@@ -26,7 +27,7 @@ export default async function FeedbackPage({ params }: { params: Promise<{ token
 
   const saved = await savedFeedback(subject);
   const staffBehaviour = subject.title === STAFF_BEHAVIOUR_CATEGORY;
-  const questions = feedbackQuestions(subject.kind, staffBehaviour);
+  const questions = await activeQuestions(subject.kind, staffBehaviour);
   const needsConfirmation = subject.kind === "complaint" && subject.status === "resolved" && !saved?.resolved;
   const canRate =
     !saved?.rated &&

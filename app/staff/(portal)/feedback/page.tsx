@@ -9,7 +9,9 @@ import { canManageReviews, canSeeFeedback, feedbackScope } from "@/lib/feedback-
 import { ReviewControls } from "@/components/ReviewControls";
 import { eligibility, STATUS_LABELS, type PublicationStatus } from "@/lib/reviews";
 import { overallStars, reviewSummary } from "@/lib/review-summary";
-import { answerLabel, FORM_TITLES, feedbackQuestions, type FeedbackFormKind } from "@/lib/feedback-forms";
+import { answerLabel, FORM_TITLES, type FeedbackFormKind, type FeedbackQuestion } from "@/lib/feedback-forms";
+import { allQuestions, loadQuestionSets } from "@/lib/feedback-questions";
+import { FeedbackQuestionsEditor } from "@/components/FeedbackQuestionsEditor";
 import { FeedbackFollowUp } from "@/components/FeedbackFollowUp";
 import { hasSection } from "@/lib/access";
 
@@ -159,6 +161,13 @@ export default async function FeedbackReportPage({ searchParams }: { searchParam
     return `/staff/feedback?${p.toString()}`;
   };
   const openFollowups = rows.filter((r) => r.needs_followup && !r.followup_done_at).length;
+  // Wording of every question (deleted ones too), so old answers still show.
+  const questionsOf: Record<FeedbackFormKind, FeedbackQuestion[]> = {
+    sales: await allQuestions("sales"),
+    service: await allQuestions("service"),
+    complaint: await allQuestions("complaint"),
+  };
+  const questionSets = canManage ? await loadQuestionSets() : null;
 
   const card = "rounded-3xl bg-white soft-card ring-1 ring-black/5";
 
@@ -173,6 +182,8 @@ export default async function FeedbackReportPage({ searchParams }: { searchParam
           products not working and complaints not resolved need a follow-up.
         </p>
       </div>
+
+      {questionSets && <FeedbackQuestionsEditor initial={questionSets} />}
 
       {error && (
         <p className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
@@ -315,7 +326,7 @@ export default async function FeedbackReportPage({ searchParams }: { searchParam
       ) : (
         <ul className="space-y-3">
           {list.map((r) => {
-            const questions = feedbackQuestions(r.kind, r.confidential);
+            const questions = questionsOf[r.kind] ?? [];
             const ticketHref =
               r.kind === "service"
                 ? `/staff/service/${r.ref_id}`
@@ -360,7 +371,7 @@ export default async function FeedbackReportPage({ searchParams }: { searchParam
                     </div>
                   )}
                   {questions
-                    .filter((q) => q.type !== "comment" && r.answers && r.answers[q.id] !== undefined)
+                    .filter((q) => q.id !== "comment" && r.answers && r.answers[q.id] !== undefined)
                     .map((q) => {
                       const v = r.answers?.[q.id];
                       const bad = (typeof v === "number" && v <= 2) || v === "no" || v === "partly";

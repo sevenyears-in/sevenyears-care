@@ -6,7 +6,6 @@ import { fetchInvoiceByNumber } from "@/lib/zoho";
 import { feedbackLink, type FeedbackKind } from "@/lib/feedback-token";
 import {
   COMPLAINT_RESOLVED_QUESTION,
-  feedbackQuestions,
   NOT_APPLICABLE,
   type FeedbackFormKind,
 } from "@/lib/feedback-forms";
@@ -189,8 +188,9 @@ export async function pendingFeedbackLink(kind: FeedbackKind, id: string, status
   return feedbackLink(kind, id);
 }
 
-function clean(subject: FeedbackSubject, raw: Record<string, unknown>) {
-  const questions = feedbackQuestions(subject.kind as FeedbackFormKind, subject.title === STAFF_BEHAVIOUR_CATEGORY);
+async function clean(subject: FeedbackSubject, raw: Record<string, unknown>) {
+  const { activeQuestions } = await import("@/lib/feedback-questions");
+  const questions = await activeQuestions(subject.kind as FeedbackFormKind, subject.title === STAFF_BEHAVIOUR_CATEGORY);
   const answers: Record<string, string | number> = {};
   let comment = "";
   for (const q of questions) {
@@ -206,8 +206,12 @@ function clean(subject: FeedbackSubject, raw: Record<string, unknown>) {
       const s = String(v ?? "");
       if (!q.options.some((o) => o.value === s)) return { error: `Please answer: ${q.label}` };
       answers[q.id] = s;
-    } else {
+    } else if (q.id === "comment") {
       comment = String(v ?? "").trim().slice(0, 2000);
+    } else {
+      // An added written question: optional, kept with the answers.
+      const text = String(v ?? "").trim().slice(0, 2000);
+      if (text) answers[q.id] = text;
     }
   }
   const stars = Object.values(answers).filter((v): v is number => typeof v === "number");
@@ -273,7 +277,7 @@ export async function submitFeedback(subject: FeedbackSubject, raw: Record<strin
     return { ok: false, error: "You can rate us once your complaint has been resolved.", status: 409 };
   }
 
-  const result = clean(subject, raw);
+  const result = await clean(subject, raw);
   if ("error" in result) return { ok: false, error: result.error ?? "Please answer all questions.", status: 400 };
 
   const working = String(result.answers.working ?? "");
