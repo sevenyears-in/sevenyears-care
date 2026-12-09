@@ -130,10 +130,10 @@ const SERVICE_STYLES: ((o: string, a: string, b: string) => string)[] = [
 /** When all three ratings are the same, say the rating once instead of three times. */
 const SALES_SAME: ((w: string) => string)[] = [
   (w) => `My shopping experience at Seven Years was ${w}, from the staff's helpfulness and behaviour to the way products, pricing and warranty were explained.`,
-  (w) => `${cap(w)} all round at Seven Years: the shopping experience, the staff's helpfulness and behaviour, and the explanation of products, pricing and warranty.`,
+  (w) => `${cap(w)} all round at Seven Years: the shopping experience, the staff, and the explanation of products, pricing and warranty.`,
   (w) => `I rated everything about my visit to Seven Years as ${w}: the overall experience, the staff, and how products, pricing and warranty were explained.`,
-  (w) => `Every part of my visit to Seven Years was ${w}: the overall experience, the staff's helpfulness and behaviour, and the explanation of products, pricing and warranty.`,
-  (w) => `From the staff's helpfulness and behaviour to the explanation of products, pricing and warranty, shopping at Seven Years was ${w} throughout.`,
+  (w) => `The staff at Seven Years were ${w} in how they helped and behaved, and so was the way they explained products, pricing and warranty. Overall: ${w}.`,
+  (w) => `Seven Years was ${w} throughout: helpful, well-behaved staff and clear explanations of products, pricing and warranty.`,
   (w) => `Overall experience, staff, and product explanations: I would rate Seven Years ${w} on all three.`,
 ];
 const SERVICE_SAME: ((w: string) => string)[] = [
