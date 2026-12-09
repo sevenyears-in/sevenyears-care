@@ -98,12 +98,15 @@ const MIN_COMMENT_WORDS = 4;
 const REQUEST = /^(please|pls|kindly|request|could you|can you|would be|it would|add|expand|increase|improve|need|should|more |bring|include|provide|keep more|try to|hope)/i;
 
 function commentSentence(comment: string, kind: FeedbackFormKind, pick: Pick, style?: number) {
-  const c = cleanCustomerText(comment).replace(/^["“”']+|["“”']+$/g, "").trim();
+  void kind; void pick; void style;
+  let c = cleanCustomerText(comment).replace(/^["“”']+|["“”']+$/g, "").trim();
   if (!c || c.split(/\s+/).length < MIN_COMMENT_WORDS) return null;
-  const quoted = `“${c}”`;
-  const list = REQUEST.test(c) ? COMMENT_LEADS.request : kind === "service" ? COMMENT_LEADS.service : COMMENT_LEADS.sales;
-  const lead = style !== undefined ? list[style % list.length] : pick(list, 6);
-  return `${lead} ${quoted}`;
+  if (!/[.!?…]$/.test(c)) c += ".";
+  // "Please expand the range…" → "My suggestion is to expand the range…"
+  const please = c.match(/^(?:please|pls|kindly)\s+(.+)$/i);
+  if (please) return `My suggestion is to ${low(please[1])}`;
+  if (REQUEST.test(c)) return `I also have a suggestion. ${cap(c)}`;
+  return cap(c);
 }
 
 /**
@@ -114,35 +117,35 @@ function commentSentence(comment: string, kind: FeedbackFormKind, pick: Pick, st
 const SALES_STYLES: ((o: string, a: string, b: string) => string)[] = [
   (o, a, b) => `My shopping experience at Seven Years was ${o}. The staff's helpfulness and behaviour were ${a}, and the explanation of products, pricing and warranty was ${b}.`,
   (o, a, b) => `${cap(o)} is how I would sum up my visit to Seven Years. I rated the staff ${a} for helpfulness and behaviour, and ${b} for explaining products, pricing and warranty.`,
-  (o, a, b) => `Overall rating for Seven Years: ${o}. Staff helpfulness and behaviour: ${a}. Explanation of products, pricing and warranty: ${b}.`,
+  (o, a, b) => `I would rate Seven Years ${o} overall, the staff ${a} for helpfulness and behaviour, and the explanation of products, pricing and warranty ${b}.`,
   (o, a, b) => `I would describe my visit to Seven Years as ${o}. For the staff's helpfulness and behaviour I would say ${a}, and for how products, pricing and warranty were explained, ${b}.`,
   (o, a, b) => `From start to finish, shopping at Seven Years was ${o}. I gave ${a} for the way the staff helped and behaved, and ${b} for the product, pricing and warranty explanation.`,
-  (o, a, b) => `My overall rating for Seven Years is ${o}. The team's helpfulness and behaviour: ${a}; their explanation of products, pricing and warranty: ${b}.`,
+  (o, a, b) => `My overall rating for Seven Years is ${o}. I found the team's helpfulness and behaviour ${a}, and their explanation of products, pricing and warranty ${b}.`,
 ];
 const SERVICE_STYLES: ((o: string, a: string, b: string) => string)[] = [
   (o, a, b) => `My service experience with Seven Years was ${o}. The technician's professionalism and quality of work were ${a}, and the scheduling and progress updates were ${b}.`,
   (o, a, b) => `${cap(o)} is how I would sum up the service from Seven Years. I rated the technician ${a} for professionalism and quality of work, and ${b} for scheduling and updates.`,
-  (o, a, b) => `Overall service rating for Seven Years: ${o}. Technician's professionalism and work: ${a}. Scheduling and progress updates: ${b}.`,
+  (o, a, b) => `I would rate the Seven Years service ${o} overall, the technician ${a} for professionalism and work, and the scheduling and progress updates ${b}.`,
   (o, a, b) => `I would describe the service I received from Seven Years as ${o}. For the technician's work and professionalism I would say ${a}, and for the scheduling and updates, ${b}.`,
   (o, a, b) => `From booking to finish, Seven Years' service was ${o}. I gave ${a} for the technician's professionalism and work, and ${b} for the scheduling and updates.`,
-  (o, a, b) => `My overall rating for the Seven Years service is ${o}. The technician: ${a}; the scheduling and progress updates: ${b}.`,
+  (o, a, b) => `My overall rating for the Seven Years service is ${o}. I found the technician ${a} and the scheduling and progress updates ${b}.`,
 ];
 /** When all three ratings are the same, say the rating once instead of three times. */
 const SALES_SAME: ((w: string) => string)[] = [
   (w) => `My shopping experience at Seven Years was ${w}, from the staff's helpfulness and behaviour to the way products, pricing and warranty were explained.`,
-  (w) => `${cap(w)} all round at Seven Years: the shopping experience, the staff, and the explanation of products, pricing and warranty.`,
-  (w) => `I rated everything about my visit to Seven Years as ${w}: the overall experience, the staff, and how products, pricing and warranty were explained.`,
-  (w) => `The staff at Seven Years were ${w} in how they helped and behaved, and so was the way they explained products, pricing and warranty. Overall: ${w}.`,
-  (w) => `Seven Years was ${w} throughout: helpful, well-behaved staff and clear explanations of products, pricing and warranty.`,
-  (w) => `Overall experience, staff, and product explanations: I would rate Seven Years ${w} on all three.`,
+  (w) => `The shopping experience, the staff and the way products, pricing and warranty were explained were all ${w} at Seven Years.`,
+  (w) => `I rated everything about my visit to Seven Years as ${w}, including the staff and how products, pricing and warranty were explained.`,
+  (w) => `The staff at Seven Years were ${w} in how they helped and behaved, and so was the way they explained products, pricing and warranty. Overall, it was ${w}.`,
+  (w) => `Seven Years was ${w} throughout, with helpful, well-behaved staff and clear explanations of products, pricing and warranty.`,
+  (w) => `I would rate Seven Years ${w} for the overall experience, the staff and the product explanations.`,
 ];
 const SERVICE_SAME: ((w: string) => string)[] = [
   (w) => `My service experience with Seven Years was ${w}, from the technician's professionalism and work to the scheduling and progress updates.`,
-  (w) => `${cap(w)} all round from Seven Years: the overall service, the technician's professionalism and work, and the scheduling and updates.`,
-  (w) => `I rated everything about the Seven Years service as ${w}: the overall service, the technician, and the scheduling and updates.`,
-  (w) => `Every part of the Seven Years service was ${w}: the overall experience, the technician's work and professionalism, and the scheduling and updates.`,
+  (w) => `The overall service, the technician's work and the scheduling and updates were all ${w} with Seven Years.`,
+  (w) => `I rated everything about the Seven Years service as ${w}, including the technician and the scheduling and updates.`,
+  (w) => `The technician from Seven Years was ${w} in professionalism and work, and so were the scheduling and updates. Overall, it was ${w}.`,
   (w) => `From the technician's professionalism to the scheduling and progress updates, the Seven Years service was ${w} throughout.`,
-  (w) => `Overall service, technician, and updates: I would rate Seven Years ${w} on all three.`,
+  (w) => `I would rate Seven Years ${w} for the overall service, the technician and the updates.`,
 ];
 /** How many different whole-review styles there are (the website spreads reviews across them). */
 export const STYLE_COUNT = SALES_STYLES.length;
@@ -150,11 +153,6 @@ export const STYLE_COUNT = SALES_STYLES.length;
 export function preferredStyle(seed: string): number {
   return hash(seed || "seven-years") % STYLE_COUNT;
 }
-const COMMENT_LEADS = {
-  request: ["I also shared a suggestion with the team:", "My one request for the team:", "A small wish from my side:", "One thing I would love to see:", "My suggestion:", "Something I hope they add:"],
-  service: ["I would also like to add:", "In my own words:", "One more thing I would like to say:", "A note from me:", "I would also say:", "In short:"],
-  sales: ["In my own words:", "I would also like to add:", "What I would tell other parents:", "A note from me:", "I would also say:", "In short:"],
-};
 
 /**
  * The review summary for one feedback.
@@ -264,7 +262,7 @@ export function reviewSummary(
   if (sentences.length === 0) return "";
   // Every summary mentions Seven Years at least once.
   const text = sentences.join(" ");
-  return /seven years/i.test(text) ? text : `About Seven Years: ${text}`;
+  return /seven years/i.test(text) ? text : `About Seven Years, ${low(text)}`;
 }
 
 /** Public website: only an overall rating of 4 or 5 qualifies (never an average). */
