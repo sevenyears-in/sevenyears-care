@@ -27,7 +27,6 @@
     ".av{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;flex-shrink:0}" +
     ".name{font-weight:700;font-size:14px;margin:0}" +
     ".meta{font-size:12px;color:rgba(22,22,22,.5);margin:2px 0 0}" +
-    ".note{margin-top:14px;font-size:11px;color:rgba(22,22,22,.4)}" +
     ".more{display:block;margin:22px auto 0;padding:12px 22px;border-radius:16px;border:0;background:#161616;color:#fff;font:inherit;font-weight:700;cursor:pointer}" +
     ".empty{text-align:center;color:rgba(22,22,22,.5);padding:24px}";
 
@@ -95,7 +94,6 @@
           info.appendChild(el("p", "meta", [r.store ? "Seven Years " + r.store : "Seven Years", fmt(r.date)].filter(Boolean).join(" · ")));
           who.appendChild(info);
           card.appendChild(who);
-          card.appendChild(el("p", "note", "Summary generated from customer feedback"));
           grid.appendChild(card);
         });
         shown = Math.min(list.length, shown + n);

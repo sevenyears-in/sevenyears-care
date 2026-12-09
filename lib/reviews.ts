@@ -63,7 +63,7 @@ export async function afterFeedbackSaved(feedbackId: string) {
       .maybeSingle();
     if (!data) return;
     const r = data as ReviewRow;
-    const summary = reviewSummary(r.kind, r.answers ?? {}, r.comment, r.resolved);
+    const summary = reviewSummary(r.kind, r.answers ?? {}, r.comment, r.resolved, r.id);
     // The Google Play reviewer test account is never published on the website.
     const ok = eligibility(r).ok && !isTestMobile((data as { mobile?: string | null }).mobile);
     const status: PublicationStatus = ok ? "published" : "not_eligible";
@@ -101,7 +101,7 @@ export async function changeReview(feedbackId: string, action: ReviewAction, by:
   const now = new Date().toISOString();
 
   if (action === "regenerate") {
-    const summary = reviewSummary(r.kind, r.answers ?? {}, r.comment, r.resolved);
+    const summary = reviewSummary(r.kind, r.answers ?? {}, r.comment, r.resolved, r.id);
     const { error } = await supabaseAdmin.from("customer_feedback").update({ summary, summary_generated_at: now }).eq("id", feedbackId);
     if (error) return { ok: false, error: "Could not save the summary." };
     await audit(feedbackId, "summary_regenerated", from, from, by);
@@ -116,7 +116,7 @@ export async function changeReview(feedbackId: string, action: ReviewAction, by:
   if (to === "published") {
     patch.published_at = now;
     // Make sure there is a summary to show.
-    patch.summary = reviewSummary(r.kind, r.answers ?? {}, r.comment, r.resolved);
+    patch.summary = reviewSummary(r.kind, r.answers ?? {}, r.comment, r.resolved, r.id);
     patch.summary_generated_at = now;
   }
   const { error } = await supabaseAdmin.from("customer_feedback").update(patch).eq("id", feedbackId);
@@ -133,7 +133,7 @@ const titleCase = (s: string) => s.toLowerCase().replace(/\b\p{L}/gu, (c) => c.t
 export async function publishedReviews(limit = 24): Promise<PublicReview[]> {
   const { data, error } = await supabaseAdmin
     .from("customer_feedback")
-    .select("id, kind, confidential, answers, summary, public_consent, display_name, store_name, published_at, rated_at")
+    .select("id, kind, confidential, answers, comment, resolved, summary, public_consent, display_name, store_name, published_at, rated_at")
     .eq("publication_status", "published")
     .eq("public_consent", true)
     .eq("confidential", false)
@@ -148,7 +148,8 @@ export async function publishedReviews(limit = 24): Promise<PublicReview[]> {
     .map((r) => ({
       id: String(r.id),
       rating: overallStars((r.answers ?? {}) as Record<string, string | number>) ?? 0,
-      summary: String(r.summary),
+      // Re-worded from the customer's own ratings, so each review reads in its own words (stored summary as fallback).
+      summary: reviewSummary(r.kind as FeedbackFormKind, (r.answers ?? {}) as Record<string, string | number>, (r.comment as string | null) ?? null, (r.resolved as string | null) ?? null, String(r.id)) || String(r.summary),
       name: cleanDisplayName(r.display_name) || "Seven Years customer",
       store: r.store_name && r.store_name !== "CORPORATE OFFICE" ? titleCase(String(r.store_name)) : null,
       date: String(r.published_at ?? r.rated_at ?? "").slice(0, 10),

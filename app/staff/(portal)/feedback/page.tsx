@@ -398,7 +398,7 @@ export default async function FeedbackReportPage({ searchParams }: { searchParam
                       </span>
                     </div>
                     <p className="mt-2 text-sm leading-6">
-                      {r.summary || reviewSummary(r.kind, r.answers ?? {}, r.comment, r.resolved)}
+                      {reviewSummary(r.kind, r.answers ?? {}, r.comment, r.resolved, r.id) || r.summary}
                       {!r.summary && <span className="text-xs text-black/40"> (preview — not saved yet)</span>}
                     </p>
                     {"publication_status" in r && (
