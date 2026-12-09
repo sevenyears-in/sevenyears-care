@@ -97,28 +97,103 @@ const MIN_COMMENT_WORDS = 4;
 /** A comment that asks for something ("Please expand …", "Kindly add …") reads as a request, not as praise. */
 const REQUEST = /^(please|pls|kindly|request|could you|can you|would be|it would|add|expand|increase|improve|need|should|more |bring|include|provide|keep more|try to|hope)/i;
 
-function commentSentence(comment: string, kind: FeedbackFormKind, pick: Pick) {
+function commentSentence(comment: string, kind: FeedbackFormKind, pick: Pick, style?: number) {
   const c = cleanCustomerText(comment).replace(/^["“”']+|["“”']+$/g, "").trim();
   if (!c || c.split(/\s+/).length < MIN_COMMENT_WORDS) return null;
   const quoted = `“${c}”`;
-  const lead = REQUEST.test(c)
-    ? pick(["I also shared a suggestion with the team:", "My one request for the team:", "A small wish from my side:"], 6)
-    : kind === "service"
-      ? pick(["I would also like to add:", "In my own words:", "One more thing I would like to say:"], 6)
-      : pick(["In my own words:", "I would also like to add:", "What I would tell other parents:"], 6);
+  const list = REQUEST.test(c) ? COMMENT_LEADS.request : kind === "service" ? COMMENT_LEADS.service : COMMENT_LEADS.sales;
+  const lead = style !== undefined ? list[style % list.length] : pick(list, 6);
   return `${lead} ${quoted}`;
 }
+
+/**
+ * Whole-review writing styles. Each one is built differently, so two reviews never read alike
+ * (the website gives neighbouring reviews different styles, see STYLE_COUNT and lib/reviews.ts).
+ * o = overall, a/b = the two detail ratings — always the customer's own star labels.
+ */
+const SALES_STYLES: ((o: string, a: string, b: string) => string)[] = [
+  (o, a, b) => `My shopping experience at Seven Years was ${o}. The staff's helpfulness and behaviour were ${a}, and the explanation of products, pricing and warranty was ${b}.`,
+  (o, a, b) => `${cap(o)} is how I would sum up my visit to Seven Years. I rated the staff ${a} for helpfulness and behaviour, and ${b} for explaining products, pricing and warranty.`,
+  (o, a, b) => `Overall rating for Seven Years: ${o}. Staff helpfulness and behaviour: ${a}. Explanation of products, pricing and warranty: ${b}.`,
+  (o, a, b) => `I would describe my visit to Seven Years as ${o}. For the staff's helpfulness and behaviour I would say ${a}, and for how products, pricing and warranty were explained, ${b}.`,
+  (o, a, b) => `From start to finish, shopping at Seven Years was ${o}. I gave ${a} for the way the staff helped and behaved, and ${b} for the product, pricing and warranty explanation.`,
+  (o, a, b) => `My overall rating for Seven Years is ${o}. The team's helpfulness and behaviour: ${a}; their explanation of products, pricing and warranty: ${b}.`,
+];
+const SERVICE_STYLES: ((o: string, a: string, b: string) => string)[] = [
+  (o, a, b) => `My service experience with Seven Years was ${o}. The technician's professionalism and quality of work were ${a}, and the scheduling and progress updates were ${b}.`,
+  (o, a, b) => `${cap(o)} is how I would sum up the service from Seven Years. I rated the technician ${a} for professionalism and quality of work, and ${b} for scheduling and updates.`,
+  (o, a, b) => `Overall service rating for Seven Years: ${o}. Technician's professionalism and work: ${a}. Scheduling and progress updates: ${b}.`,
+  (o, a, b) => `I would describe the service I received from Seven Years as ${o}. For the technician's work and professionalism I would say ${a}, and for the scheduling and updates, ${b}.`,
+  (o, a, b) => `From booking to finish, Seven Years' service was ${o}. I gave ${a} for the technician's professionalism and work, and ${b} for the scheduling and updates.`,
+  (o, a, b) => `My overall rating for the Seven Years service is ${o}. The technician: ${a}; the scheduling and progress updates: ${b}.`,
+];
+/** When all three ratings are the same, say the rating once instead of three times. */
+const SALES_SAME: ((w: string) => string)[] = [
+  (w) => `My shopping experience at Seven Years was ${w}, from the staff's helpfulness and behaviour to the way products, pricing and warranty were explained.`,
+  (w) => `${cap(w)} all round at Seven Years: the shopping experience, the staff's helpfulness and behaviour, and the explanation of products, pricing and warranty.`,
+  (w) => `I rated everything about my visit to Seven Years as ${w}: the overall experience, the staff, and how products, pricing and warranty were explained.`,
+  (w) => `Every part of my visit to Seven Years was ${w}: the overall experience, the staff's helpfulness and behaviour, and the explanation of products, pricing and warranty.`,
+  (w) => `From the staff's helpfulness and behaviour to the explanation of products, pricing and warranty, shopping at Seven Years was ${w} throughout.`,
+  (w) => `Overall experience, staff, and product explanations: I would rate Seven Years ${w} on all three.`,
+];
+const SERVICE_SAME: ((w: string) => string)[] = [
+  (w) => `My service experience with Seven Years was ${w}, from the technician's professionalism and work to the scheduling and progress updates.`,
+  (w) => `${cap(w)} all round from Seven Years: the overall service, the technician's professionalism and work, and the scheduling and updates.`,
+  (w) => `I rated everything about the Seven Years service as ${w}: the overall service, the technician, and the scheduling and updates.`,
+  (w) => `Every part of the Seven Years service was ${w}: the overall experience, the technician's work and professionalism, and the scheduling and updates.`,
+  (w) => `From the technician's professionalism to the scheduling and progress updates, the Seven Years service was ${w} throughout.`,
+  (w) => `Overall service, technician, and updates: I would rate Seven Years ${w} on all three.`,
+];
+/** How many different whole-review styles there are (the website spreads reviews across them). */
+export const STYLE_COUNT = SALES_STYLES.length;
+/** The style a review would choose on its own (stable, from its id). */
+export function preferredStyle(seed: string): number {
+  return hash(seed || "seven-years") % STYLE_COUNT;
+}
+const COMMENT_LEADS = {
+  request: ["I also shared a suggestion with the team:", "My one request for the team:", "A small wish from my side:", "One thing I would love to see:", "My suggestion:", "Something I hope they add:"],
+  service: ["I would also like to add:", "In my own words:", "One more thing I would like to say:", "A note from me:", "I would also say:", "In short:"],
+  sales: ["In my own words:", "I would also like to add:", "What I would tell other parents:", "A note from me:", "I would also say:", "In short:"],
+};
 
 /**
  * The review summary for one feedback.
  * answers = stored answers (question id → 1–5, "na" or a choice); resolved = complaint confirmation;
  * seed = the feedback's id, so each review gets its own (stable) wording.
  */
-export function reviewSummary(kind: FeedbackFormKind, answers: Answers, comment: string | null, resolved?: string | null, seed = ""): string {
+export function reviewSummary(
+  kind: FeedbackFormKind,
+  answers: Answers,
+  comment: string | null,
+  resolved?: string | null,
+  seed = "",
+  style: number = preferredStyle(seed)
+): string {
   const pick = picker(seed);
   const sentences: string[] = [];
+  const st = ((style % STYLE_COUNT) + STYLE_COUNT) % STYLE_COUNT;
+  /** All three ratings given and no "However" needed → one of the whole-review styles. */
+  const whole = (table: typeof SALES_STYLES, aId: string, bId: string) => {
+    const o = starWord(answers.overall), a = starWord(answers[aId]), b = starWord(answers[bId]);
+    if (!o || !a || !b) return null;
+    if (Number(answers.overall) >= 4 && Number(answers[aId]) <= 2 && Number(answers[bId]) <= 2) return null;
+    if (o === a && a === b) return (table === SALES_STYLES ? SALES_SAME : SERVICE_SAME)[st](o);
+    return table[st](o, a, b);
+  };
 
-  if (kind === "sales") {
+  const wholeText = kind === "sales" ? whole(SALES_STYLES, "staff", "explained") : kind === "service" ? whole(SERVICE_STYLES, "technician", "updates") : null;
+  if (wholeText) {
+    sentences.push(wholeText);
+    if (kind === "service") {
+      const working = {
+        yes: ["My product is now working as expected.", "My product now works as expected."][st % 2],
+        partly: "My product is only partly working as expected.",
+        no: "My product is not yet working as expected.",
+        too_early: "It is too early to tell whether my product is working as expected.",
+      }[String(answers.working ?? "")];
+      if (working) sentences.push(working);
+    }
+  } else if (kind === "sales") {
     const overall = starWord(answers.overall);
     if (overall)
       sentences.push(
@@ -133,7 +208,7 @@ export function reviewSummary(kind: FeedbackFormKind, answers: Answers, comment:
         )
       );
     const staff = part(answers, "staff", ["the staff's helpfulness and behaviour", "the helpfulness and behaviour of the staff"], "were", pick, 1);
-    const explained = part(answers, "explained", ["the explanation of products, pricing and warranty", "the way products, pricing and warranty were explained"], "was", pick, 2);
+    const explained = part(answers, "explained", ["the explanation of products, pricing and warranty", "the product, pricing and warranty explanation"], "was", pick, 2);
     let rest = pair(staff, explained, pick, 3);
     if (rest && !overall) rest = `At Seven Years, ${low(rest)}`;
     else rest = contrast(answers.overall, [staff, explained], rest);
@@ -184,7 +259,7 @@ export function reviewSummary(kind: FeedbackFormKind, answers: Answers, comment:
     if (res) sentences.push(res);
   }
 
-  const c = commentSentence(comment ?? "", kind, pick);
+  const c = commentSentence(comment ?? "", kind, pick, wholeText ? st : undefined);
   if (c) sentences.push(c);
   if (sentences.length === 0) return "";
   // Every summary mentions Seven Years at least once.

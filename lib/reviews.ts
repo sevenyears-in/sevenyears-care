@@ -5,7 +5,7 @@
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { isTestMobile } from "@/lib/test-accounts";
 import type { FeedbackFormKind } from "@/lib/feedback-forms";
-import { cleanCustomerText, overallStars, reviewSummary } from "@/lib/review-summary";
+import { cleanCustomerText, overallStars, preferredStyle, reviewSummary, STYLE_COUNT } from "@/lib/review-summary";
 
 export type PublicationStatus = "pending_review" | "approved" | "rejected" | "published" | "unpublished" | "not_eligible";
 
@@ -143,16 +143,28 @@ export async function publishedReviews(limit = 24): Promise<PublicReview[]> {
     console.error("Published reviews error:", error);
     return [];
   }
-  return (data ?? [])
-    .filter((r) => eligibility(r as { confidential: boolean; answers: Record<string, string | number> | null; public_consent: boolean }).ok && r.summary)
-    .map((r) => ({
+  const rows = (data ?? []).filter(
+    (r) => eligibility(r as { confidential: boolean; answers: Record<string, string | number> | null; public_consent: boolean }).ok && r.summary
+  );
+  // Give every review its own writing style: each takes its preferred style unless a review
+  // shown just before it already uses that style, so reviews next to each other never read alike.
+  const recent: number[] = [];
+  return rows.map((r) => {
+    let style = preferredStyle(String(r.id));
+    for (let i = 0; i < STYLE_COUNT && recent.includes(style); i++) style = (style + 1) % STYLE_COUNT;
+    recent.push(style);
+    if (recent.length > STYLE_COUNT - 1) recent.shift();
+    const answers = (r.answers ?? {}) as Record<string, string | number>;
+    return {
       id: String(r.id),
-      rating: overallStars((r.answers ?? {}) as Record<string, string | number>) ?? 0,
-      // Re-worded from the customer's own ratings, so each review reads in its own words (stored summary as fallback).
-      summary: reviewSummary(r.kind as FeedbackFormKind, (r.answers ?? {}) as Record<string, string | number>, (r.comment as string | null) ?? null, (r.resolved as string | null) ?? null, String(r.id)) || String(r.summary),
+      rating: overallStars(answers) ?? 0,
+      summary:
+        reviewSummary(r.kind as FeedbackFormKind, answers, (r.comment as string | null) ?? null, (r.resolved as string | null) ?? null, String(r.id), style) ||
+        String(r.summary),
       name: cleanDisplayName(r.display_name) || "Seven Years customer",
       store: r.store_name && r.store_name !== "CORPORATE OFFICE" ? titleCase(String(r.store_name)) : null,
       date: String(r.published_at ?? r.rated_at ?? "").slice(0, 10),
       kind: r.kind as FeedbackFormKind,
-    }));
+    };
+  });
 }
